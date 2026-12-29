@@ -37,6 +37,18 @@ foreach(asset IN LISTS asset_files)
     if(asset MATCHES "[\r\n]")
         message(FATAL_ERROR "Asset paths cannot contain line breaks")
     endif()
+    # The Android Gradle plugin leaves these out of the APK (its default
+    # ignoreAssetsPattern, matched without regard to case): hidden files and
+    # folders, folders whose name starts with "_", *~ and *.scc files, CVS,
+    # Thumbs.db and picasa.ini. A listed file missing from the APK would stop
+    # extraction at startup, so neither the list nor the content ID counts them.
+    string(TOLOWER "/${asset}" probe)   # every name follows a "/"
+    set(wrapped "${probe}/")            # and is followed by one
+    if(wrapped MATCHES "/\\." OR wrapped MATCHES "~/" OR wrapped MATCHES "\\.scc/"
+            OR wrapped MATCHES "/(cvs|thumbs\\.db|picasa\\.ini)/"
+            OR probe MATCHES "/_[^/]*/")
+        continue()
+    endif()
     file(SHA256 "${ASSETS_DIR}/${asset}" digest)
     string(APPEND manifest "${asset}\n")
     string(APPEND content_manifest "${digest}  ${asset}\n")
