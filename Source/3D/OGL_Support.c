@@ -273,7 +273,14 @@ static void OGL_CreateDrawContext(void)
 			// gl4es is built with NO_INIT_CONSTRUCTOR/NOEGL, so it must be initialized
 			// explicitly against the context the game actually renders with.
 			//
+			// On Linux, gl4es saves compiled shaders to $HOME/.gl4es.psa when the driver
+			// supports program binaries. The mobile builds never write that file (iOS/tvOS
+			// lack the code path and Android apps have no HOME), so keep the desktop gl4es
+			// build the same and out of the player's home folder. Setting LIBGL_NOPSA=0 in
+			// the environment turns the cache back on.
+			//
 
+	SDL_setenv_unsafe("LIBGL_NOPSA", "1", 0);
 	set_getprocaddress((void* (*)(const char*)) SDL_GL_GetProcAddress);
 	initialize_gl4es();
 	gGL4ESInitialized = true;
