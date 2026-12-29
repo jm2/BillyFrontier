@@ -229,6 +229,7 @@ int				px,py,pw,ph;
 	x2 = sunScreenCoord.x;
 	y2 = sunScreenCoord.y;
 				
+#if !BF_USE_GL4ES											// OpenGL ES 2.0 can't read back the depth buffer
 	if ((x2 >= 0.0f) && (x2 < gGameWindowWidth) &&			// see if center is in window
 		(y2 >= 0.0f) && (y2 < gGameWindowHeight))
 	{
@@ -244,6 +245,7 @@ int				px,py,pw,ph;
 		if (zbuffer < .999f)
 			goto bye;
 	}
+#endif
 
 		
 			/* CALC CENTER OF VIEWPORT */

@@ -10,7 +10,7 @@
 #define PREFS_FILE_NAME		"Prefs"
 #define SCORES_FILE_NAME	"HighScores"
 #define SAVE_FILE_NAME		"BillySave"
-#define PREFS_MAGIC			"NewBillyPrefV02"	// Bump this when PrefsType changes
+#define PREFS_MAGIC			"NewBillyPrefV03"	// Bump this when PrefsType changes
 #define	SCORES_MAGIC		"NewBillyScorV01"	// Bump this when HighScoreType changes
 #define SAVE_MAGIC			"NewBillySaveV01"	// Bump this when SaveGameType changes
 #define MAX_SAVE_FILES		5
@@ -74,6 +74,9 @@ typedef struct
 	Byte	displayNum;
 	Byte	mouseWheelScrollSpeed;
 	Boolean	invertMouseWheel;
+	Byte	touchOverlayMode;		// TouchOverlayMode
+	Byte	touchOpacity;			// TouchOpacityLevel
+	Byte	touchScale;				// TouchScaleLevel
 }PrefsType;
 
 

@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "touch_controls.h"
+
 #define NUM_SUPPORTED_MOUSE_BUTTONS			31
 #define NUM_SUPPORTED_MOUSE_BUTTONS_PURESDL	(NUM_SUPPORTED_MOUSE_BUTTONS-2)
 #define SDL_BUTTON_WHEELUP					(NUM_SUPPORTED_MOUSE_BUTTONS-2)		// make wheelup look like it's a button
@@ -80,6 +82,13 @@ enum
 	NUM_CONTROL_NEEDS,
 };
 
+enum
+{
+	kInputDevice_KeyboardMouse = 0,
+	kInputDevice_Touch,
+	kInputDevice_Gamepad,
+};
+
 //============================================================================================
 
 void InitInput(void);
@@ -99,3 +108,25 @@ Boolean IsCheatKeyComboDown(void);
 Boolean UserWantsOut(void);
 
 void InvalidateAllInputs(void);
+void InvalidateNeedState(int need);
+
+Boolean GetNewGamepadButtonState(int button);
+int GetLastInputDevice(void);
+
+		/* VIRTUAL POINTER (TOUCH, GAMEPAD, D-PAD MENU NAVIGATION) */
+
+Boolean IsPointerFromMouse(void);
+Boolean IsPointerFocused(void);
+float GetPointerEdgePush(void);
+void SetPointerSnapTargets(const OGLPoint2D* targets, int numTargets);
+
+		/* TOUCH OVERLAY */
+
+TouchContext SetTouchControlsContext(TouchContext context);
+TouchContext GetTouchControlsContext(void);
+Boolean IsTouchOverlayVisible(void);
+Boolean ConsumeTouchTap(void);
+const TouchLayout* GetTouchLayout(void);
+const TouchControllerState* GetTouchState(void);
+const TouchConfig* GetTouchConfig(void);
+void DrawTouchControls(void);

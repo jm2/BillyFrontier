@@ -37,6 +37,12 @@ static void DrawPaused(void);
 
 static short	gPausedMenuSelection;
 
+#if __IOS__ || __TVOS__
+	#define NUM_PAUSED_ITEMS	2				// Apple platforms don't let apps quit themselves
+#else
+	#define NUM_PAUSED_ITEMS	3
+#endif
+
 static const char *gPausedStrings[3] =
 {
 	"Resume Game",
@@ -58,6 +64,8 @@ void DoPaused(void)
 	SDL_ShowCursor();
 
 	gPausedMenuSelection = 0;
+
+	TouchContext oldTouchContext = SetTouchControlsContext(kTouchContext_Pointer);	// tap menu items directly
 	
 	PauseAllChannels(true);
 
@@ -84,6 +92,9 @@ void DoPaused(void)
 	}
 
 	PauseAllChannels(false);
+
+	SetTouchControlsContext(oldTouchContext);
+	InvalidateAllInputs();				// the tap/button that closed the menu mustn't also shoot
 
 	SDL_SetWindowMouseGrab(gSDLWindow, hadWindowGrab);
 	SDL_SetWindowRelativeMouseMode(gSDLWindow, hadRelativeMouse);
@@ -133,8 +144,21 @@ static float	dotAlpha = 1.0f;
 		case AREA_TOWN_SHOOTOUT:
 		case AREA_SWAMP_SHOOTOUT:
 //			DrawFontString("SHOOTOUT", 320, 370, 30, true);
-			DrawFontString("DUCK with Ctrl or Right Click", 320, 400, 20, true);
-			DrawFontString("TURN with Arrows or A/D", 320, 420, 20, true);
+			switch (GetLastInputDevice())
+			{
+				case kInputDevice_Touch:
+					DrawFontString("TAP to aim and shoot", 320, 400, 20, true);
+					DrawFontString("hold DUCK - TURN with the side arrows", 320, 420, 20, true);
+					break;
+				case kInputDevice_Gamepad:
+					DrawFontString("AIM with a stick - SHOOT with A or RT", 320, 400, 20, true);
+					DrawFontString("DUCK with X or LT - TURN with LB/RB", 320, 420, 20, true);
+					break;
+				default:
+					DrawFontString("DUCK with Ctrl or Right Click", 320, 400, 20, true);
+					DrawFontString("TURN with Arrows or A/D", 320, 420, 20, true);
+					break;
+			}
 //			DrawFontString("hold Shift to turn FASTER", 320, 440, 20, true);
 			break;
 
@@ -142,8 +166,21 @@ static float	dotAlpha = 1.0f;
 		case AREA_SWAMP_STAMPEDE:
 //			DrawFontString("STAMPEDE", 320, 370, 30, true);
 //			DrawFontString("get to the finish line before the kangacows!", 320, 400, 20, true);
-			DrawFontString("TURN with Arrows or A/D", 320, 420, 20, true);
-			DrawFontString("JUMP with Spacebar", 320, 440, 20, true);
+			switch (GetLastInputDevice())
+			{
+				case kInputDevice_Touch:
+					DrawFontString("TURN with the arrow keys", 320, 420, 20, true);
+					DrawFontString("JUMP with the up key", 320, 440, 20, true);
+					break;
+				case kInputDevice_Gamepad:
+					DrawFontString("TURN with the D-pad or stick", 320, 420, 20, true);
+					DrawFontString("JUMP with A", 320, 440, 20, true);
+					break;
+				default:
+					DrawFontString("TURN with Arrows or A/D", 320, 420, 20, true);
+					DrawFontString("JUMP with Spacebar", 320, 440, 20, true);
+					break;
+			}
 			break;
 	}
 
@@ -151,7 +188,7 @@ static float	dotAlpha = 1.0f;
 	leftX = x + 15.0f;
 	y += 9; 
 			
-	for (int j = 0; j < 3; j++)										// 3 lines of text
+	for (int j = 0; j < NUM_PAUSED_ITEMS; j++)						// lines of text
 	{
 		x = leftX;
 	
@@ -223,7 +260,7 @@ int	oldSelection = gPausedMenuSelection;
 	if (GetNewNeedState(kNeed_UIUp) && (gPausedMenuSelection > 0))
 		gPausedMenuSelection--;
 	else
-	if (GetNewNeedState(kNeed_UIDown) && (gPausedMenuSelection < 2))
+	if (GetNewNeedState(kNeed_UIDown) && (gPausedMenuSelection < NUM_PAUSED_ITEMS-1))
 		gPausedMenuSelection++;
 	
 			/* SEE IF USE MOUSE DELTAS */
@@ -242,7 +279,7 @@ int	oldSelection = gPausedMenuSelection;
 				gPausedMenuSelection = 0;
 			else if (mouse.y > YY + HH && mouse.y < YY + 2 * HH)
 				gPausedMenuSelection = 1;
-			else if (mouse.y > YY + 2 * HH && mouse.y < YY + 3 * HH)
+			else if (NUM_PAUSED_ITEMS > 2 && mouse.y > YY + 2 * HH && mouse.y < YY + 3 * HH)
 				gPausedMenuSelection = 2;
 		}
 	}
@@ -257,7 +294,8 @@ int	oldSelection = gPausedMenuSelection;
 			/***************************/
 
 	// Only check mouse clicks if we have focus to prevent misclicks
-	bool gotMouseFocus = SDL_GetWindowFlags(gSDLWindow) & SDL_WINDOW_MOUSE_FOCUS;
+	// (touch and gamepad pointers always count as focused)
+	bool gotMouseFocus = IsPointerFocused();
 
 	if (GetNewNeedState(kNeed_UIConfirm)
 		|| (gotMouseFocus && GetNewClickState(1)))

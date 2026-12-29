@@ -51,6 +51,12 @@ enum
 	kMainMenu_COUNT,
 };
 
+#if __IOS__ || __TVOS__
+	#define NUM_VISIBLE_MAIN_MENU_ITEMS	(kMainMenu_COUNT - 1)		// no EXIT: Apple platforms don't let apps quit themselves
+#else
+	#define NUM_VISIBLE_MAIN_MENU_ITEMS	kMainMenu_COUNT
+#endif
+
 enum
 {
 	kSettingsMenu_Fullscreen,
@@ -58,6 +64,9 @@ enum
 	kSettingsMenu_Antialiasing,
 	kSettingsMenu_MouseWheelScrollSpeed,
 	kSettingsMenu_InvertMouseWheel,
+	kSettingsMenu_TouchControls,
+	kSettingsMenu_TouchOpacity,
+	kSettingsMenu_TouchSize,
 	kSettingsMenu_Spacer1,
 	kSettingsMenu_ResetHighScores,
 	kSettingsMenu_Spacer2,
@@ -89,6 +98,12 @@ static	float	gMenuItemMaxX[MAX_MENU_ITEMS];
 
 static	int		gMenuIndex_DeleteFile = -1;
 static	int		gMenuIndex_Back = -1;
+
+static	float	gMenuTopY = 140;
+static	float	gMenuRowSpacing = MENU_FONT_SCALE;
+
+static	int		gSettingsItemIDs[MAX_MENU_ITEMS];		// settings page: row -> kSettingsMenu_*
+static	int		gNumSettingsItems = 0;
 
 static	int		gAreYouSure = 0;
 
@@ -273,7 +288,7 @@ static ObjNode* NewMenuItem(int i, const char* name)
 
 	NewObjectDefinitionType def =
 	{
-		.coord = {130, 140+MENU_FONT_SCALE*i, 0},
+		.coord = {130, gMenuTopY + gMenuRowSpacing*i, 0},
 		.moveCall = MoveMenuItem,
 		.slot = SPRITE_SLOT,
 		.scale = MENU_FONT_SCALE,
@@ -302,7 +317,7 @@ static ObjNode* NewMenuItem(int i, const char* name)
 
 static void BuildMainMenu_Root(void)
 {
-	for (int i = 0; i < kMainMenu_COUNT; i++)
+	for (int i = 0; i < NUM_VISIBLE_MAIN_MENU_ITEMS; i++)
 	{
 		static const char* names[kMainMenu_COUNT] =
 		{
@@ -355,12 +370,38 @@ static void BuildMainMenu_Settings(void)
 	const char TW = 13;
 	char suffix[32];
 
-	for (int i = 0; i < kSettingsMenu_COUNT; i++)
+			/* PICK THE ROWS THAT MAKE SENSE ON THIS PLATFORM */
+
+	gNumSettingsItems = 0;
+#if !BF_MOBILE
+	gSettingsItemIDs[gNumSettingsItems++] = kSettingsMenu_Fullscreen;
+	gSettingsItemIDs[gNumSettingsItems++] = kSettingsMenu_Display;
+	gSettingsItemIDs[gNumSettingsItems++] = kSettingsMenu_Antialiasing;
+	gSettingsItemIDs[gNumSettingsItems++] = kSettingsMenu_MouseWheelScrollSpeed;
+	gSettingsItemIDs[gNumSettingsItems++] = kSettingsMenu_InvertMouseWheel;
+#endif
+#if !__TVOS__
+	gSettingsItemIDs[gNumSettingsItems++] = kSettingsMenu_TouchControls;
+	gSettingsItemIDs[gNumSettingsItems++] = kSettingsMenu_TouchOpacity;
+	gSettingsItemIDs[gNumSettingsItems++] = kSettingsMenu_TouchSize;
+#endif
+	gSettingsItemIDs[gNumSettingsItems++] = kSettingsMenu_Spacer1;
+	gSettingsItemIDs[gNumSettingsItems++] = kSettingsMenu_ResetHighScores;
+	gSettingsItemIDs[gNumSettingsItems++] = kSettingsMenu_Spacer2;
+	gSettingsItemIDs[gNumSettingsItems++] = kSettingsMenu_Back;
+
+	if (gNumSettingsItems > 9)							// squeeze long pages so they clear the bottom notice
+	{
+		gMenuTopY = 96;
+		gMenuRowSpacing = 26;
+	}
+
+	for (int row = 0; row < gNumSettingsItems; row++)
 	{
 		suffix[0] = '\0';
 		const char* name = "";
 
-		switch (i)
+		switch (gSettingsItemIDs[row])
 		{
 		case kSettingsMenu_Fullscreen:
 			name = DotConcat("FULLSCREEN", gGamePrefs.fullscreen ? "YES" : "NO", TW);
@@ -388,6 +429,24 @@ static void BuildMainMenu_Settings(void)
 			name = DotConcat("MOUSE WHEEL DIR.", gGamePrefs.invertMouseWheel? "INVERTED": "NORMAL", TW);
 			break;
 
+		case kSettingsMenu_TouchControls:
+			name = DotConcat("TOUCH BUTTONS", gGamePrefs.touchOverlayMode == kTouchOverlayMode_Off ? "OFF" : "AUTO", TW);
+			break;
+
+		case kSettingsMenu_TouchOpacity:
+		{
+			static const char* kOpacityNames[NUM_TOUCH_OPACITY_LEVELS] = {"LOW", "MEDIUM", "HIGH"};
+			name = DotConcat("TOUCH OPACITY", kOpacityNames[gGamePrefs.touchOpacity % NUM_TOUCH_OPACITY_LEVELS], TW);
+			break;
+		}
+
+		case kSettingsMenu_TouchSize:
+		{
+			static const char* kScaleNames[NUM_TOUCH_SCALE_LEVELS] = {"SMALL", "MEDIUM", "LARGE"};
+			name = DotConcat("TOUCH BUTTON SIZE", kScaleNames[gGamePrefs.touchScale % NUM_TOUCH_SCALE_LEVELS], TW);
+			break;
+		}
+
 		case kSettingsMenu_ResetHighScores:
 			if (!gAreYouSure)
 				name = "RESET HIGH SCORES";
@@ -400,12 +459,12 @@ static void BuildMainMenu_Settings(void)
 			break;
 		}
 
-		NewMenuItem(i, name);
+		NewMenuItem(row, name);
 	}
 
 	if (gGamePrefs.antialiasingLevel != gCurrentAntialiasingLevel)
 	{
-		int i = kSettingsMenu_COUNT;
+		int i = gNumSettingsItems;
 
 		NewObjectDefinitionType def =
 		{
@@ -519,6 +578,9 @@ void BuildMainMenu(int menuLevel)
 	}
 	
 			/* LAY OUT MENU ITEMS */
+
+	gMenuTopY = 140;
+	gMenuRowSpacing = MENU_FONT_SCALE;
 	
 	switch (menuLevel)
 	{
@@ -538,6 +600,25 @@ void BuildMainMenu(int menuLevel)
 			BuildMainMenu_SavedGames();
 			break;
 	}
+
+			/* LET THE D-PAD / ARROW KEYS HOP BETWEEN ITEMS */
+
+	OGLPoint2D snapTargets[MAX_MENU_ITEMS];
+	int numSnapTargets = 0;
+	for (int i = 0; i < MAX_MENU_ITEMS; i++)
+	{
+		if (gMenuItems[i]
+			&& gMenuItems[i]->MoveCall == MoveMenuItem
+			&& gMenuItemMaxX[i] > gMenuItemMinX[i] + 1.0f)
+		{
+			snapTargets[numSnapTargets++] = (OGLPoint2D)
+			{
+				gMenuItemMinX[i] + GAME_MIN(60.0f, 0.5f * (gMenuItemMaxX[i] - gMenuItemMinX[i])),
+				gMenuItems[i]->Coord.y,
+			};
+		}
+	}
+	SetPointerSnapTargets(snapTargets, numSnapTargets);
 }
 
 
@@ -551,6 +632,8 @@ static void FreeMainMenuScreen(void)
 	OGL_DisposeWindowSetup();
 
 	SDL_memset(gMenuItems, 0, sizeof(gMenuItems));
+
+	SetPointerSnapTargets(NULL, 0);
 
 	gMenuMode = -1;
 }
@@ -620,6 +703,11 @@ ObjNode	*newObj;
 		switch (gMenuMode)
 		{
 			case MENU_PAGE_SETTINGS:
+				SavePrefs();
+				PlayRicochet();
+				BuildMainMenu(MENU_PAGE_MAIN);
+				return;
+
 			case MENU_PAGE_LOADGAME:
 				PlayRicochet();
 				BuildMainMenu(MENU_PAGE_MAIN);
@@ -700,7 +788,9 @@ ObjNode	*newObj;
 			break;
 
 		case MENU_PAGE_SETTINGS:
-			switch (gCurrentMenuItem)
+			if (gCurrentMenuItem >= gNumSettingsItems)
+				break;
+			switch (gSettingsItemIDs[gCurrentMenuItem])
 			{
 				case kSettingsMenu_Fullscreen:
 					gGamePrefs.fullscreen = !gGamePrefs.fullscreen;
@@ -729,6 +819,21 @@ ObjNode	*newObj;
 
 				case kSettingsMenu_InvertMouseWheel:
 					gGamePrefs.invertMouseWheel = !gGamePrefs.invertMouseWheel;
+					BuildMainMenu(MENU_PAGE_SETTINGS);
+					break;
+
+				case kSettingsMenu_TouchControls:
+					gGamePrefs.touchOverlayMode = (gGamePrefs.touchOverlayMode + 1) % NUM_TOUCH_OVERLAY_MODES;
+					BuildMainMenu(MENU_PAGE_SETTINGS);
+					break;
+
+				case kSettingsMenu_TouchOpacity:
+					gGamePrefs.touchOpacity = (gGamePrefs.touchOpacity + 1) % NUM_TOUCH_OPACITY_LEVELS;
+					BuildMainMenu(MENU_PAGE_SETTINGS);
+					break;
+
+				case kSettingsMenu_TouchSize:
+					gGamePrefs.touchScale = (gGamePrefs.touchScale + 1) % NUM_TOUCH_SCALE_LEVELS;
 					BuildMainMenu(MENU_PAGE_SETTINGS);
 					break;
 

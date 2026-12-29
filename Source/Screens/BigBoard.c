@@ -210,6 +210,8 @@ static void FreeBigBoardScreen(void)
 	DisposeAllBG3DContainers();
 	OGL_DisposeWindowSetup();
 
+	SetPointerSnapTargets(NULL, 0);
+
 	SDL_memset(gBigBoardItems, 0, sizeof(gBigBoardItems));
 }
 
@@ -459,6 +461,17 @@ const float scale[NUM_BIGBOARD_ITEMS] =
 			gBigBoardItems[i]->MoveCall = nil;
 		}
 	}
+
+			/* LET THE D-PAD / ARROW KEYS HOP BETWEEN THE ICONS STILL IN PLAY */
+
+	OGLPoint2D snapTargets[NUM_BIGBOARD_ITEMS];
+	int numSnapTargets = 0;
+	for (int i = 0; i < NUM_BIGBOARD_ITEMS; i++)
+	{
+		if (gBigBoardItems[i] && gBigBoardItems[i]->MoveCall)
+			snapTargets[numSnapTargets++] = coords[i];
+	}
+	SetPointerSnapTargets(snapTargets, numSnapTargets);
 }
 
 
