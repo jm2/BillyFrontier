@@ -256,6 +256,13 @@ void TouchControls_PruneMissingFingers(TouchControllerState* state,
 									   const TouchLiveFinger* liveFingers,
 									   int numLiveFingers, int maxGhostFrames);
 
+// Call once the frame's layout is known and before its touch events: on a context
+// switch (e.g. gameplay -> pause menu) this drops the fingers held on the old screen,
+// so a tap on the new screen in that same frame is kept.
+void TouchControls_SyncContext(TouchControllerState* state,
+							   const TouchConfig* config,
+							   const TouchLayout* layout);
+
 // Evaluate active fingers against the current layout to produce the output state.
 void TouchControls_Evaluate(TouchControllerState* state,
 							const TouchConfig* config,

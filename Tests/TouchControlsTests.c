@@ -548,6 +548,38 @@ static void TestContextSwitchAndHiding(void)
 	CHECK(!st.output.moveLeft);
 }
 
+// Opening the pause menu must not swallow a tap made in the menu's very first frame.
+// Input.c syncs the context once the frame's layout is known and before its events.
+static void TestTapInFirstMenuFrame(void)
+{
+	TouchControllerState st;
+	TouchLayout game, menu;
+	TouchControls_Reset(&st);
+	Layout(kTouchContext_Stampede, 853.333f, &kNoInsets, false, false, &kAuto, &game);
+	Layout(kTouchContext_Pointer, 853.333f, &kNoInsets, false, false, &kAuto, &menu);
+	st.lastContext = kTouchContext_Stampede;
+	st.visible = true;
+
+	// Hold gameplay Pause; the game opens its menu for the next frame
+	PressButton(&st, &kAuto, &game, 1, kTouchControl_Pause);
+	TouchControls_Evaluate(&st, &kAuto, &game);
+	CHECK(st.output.pause);
+
+	// Next frame: menu layout, then events (Pause lifts, a quick tap on the menu), then evaluate
+	TouchControls_SyncContext(&st, &kAuto, &menu);
+	TouchControls_HandleFingerUp(&st, TOUCH_ID, 1);
+	Press(&st, &kAuto, &menu, 2, 400.0f, 300.0f);
+	TouchControls_HandleFingerUp(&st, TOUCH_ID, 2);
+	TouchControls_Evaluate(&st, &kAuto, &menu);
+	CHECK(st.output.pointerActive);
+	CHECK(fabsf(st.output.pointerX - 400.0f) < 0.5f && fabsf(st.output.pointerY - 300.0f) < 0.5f);
+	CHECK(!st.output.pause);
+
+	// The tap is reported once
+	TouchControls_Evaluate(&st, &kAuto, &menu);
+	CHECK(!st.output.pointerActive);
+}
+
 static void TestHitboxMatchesSprite(void)
 {
 	// Every key presses when touched anywhere on its visible face (75% of its radius),
@@ -601,6 +633,7 @@ int main(void)
 	TestOffMode();
 	TestDuelArrows();
 	TestContextSwitchAndHiding();
+	TestTapInFirstMenuFrame();
 	TestHitboxMatchesSprite();
 	printf("touch_controls: all tests passed\n");
 	return 0;

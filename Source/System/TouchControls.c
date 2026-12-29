@@ -584,6 +584,22 @@ void TouchControls_PruneMissingFingers(TouchControllerState* state,
 
 #pragma mark - Evaluate
 
+void TouchControls_SyncContext(TouchControllerState* state, const TouchConfig* config, const TouchLayout* layout)
+{
+	if (!state || !layout || state->lastContext == layout->context)
+		return;
+
+	bool buttonsAllowed = TouchControls_ContextHasButtons(layout->context)
+						  && !(config && config->overlayMode == kTouchOverlayMode_Off);
+
+	// Switching contexts (e.g. gameplay -> pause menu) drops held fingers so a held
+	// gameplay key cannot click into the newly opened screen.
+	TouchControls_ClearFingers(state);
+	state->lastContext = layout->context;
+	if (!buttonsAllowed && layout->context != kTouchContext_Pointer)
+		state->visible = false;
+}
+
 void TouchControls_Evaluate(TouchControllerState* state, const TouchConfig* config, const TouchLayout* layout)
 {
 	if (!state || !layout)
@@ -592,15 +608,8 @@ void TouchControls_Evaluate(TouchControllerState* state, const TouchConfig* conf
 	bool buttonsAllowed = TouchControls_ContextHasButtons(layout->context)
 						  && !(config && config->overlayMode == kTouchOverlayMode_Off);
 
-	// Switching contexts (e.g. gameplay -> pause menu) drops held fingers so a held
-	// gameplay key cannot click into the newly opened screen.
-	if (state->lastContext != layout->context)
-	{
-		TouchControls_ClearFingers(state);
-		state->lastContext = layout->context;
-		if (!buttonsAllowed && layout->context != kTouchContext_Pointer)
-			state->visible = false;
-	}
+	// Input.c syncs before the frame's events; this catches a layout that changed since.
+	TouchControls_SyncContext(state, config, layout);
 
 	if (!buttonsAllowed && TouchControls_ContextHasButtons(layout->context))
 		state->visible = false;			// Off mode: no buttons to show in gameplay

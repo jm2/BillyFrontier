@@ -1097,6 +1097,7 @@ void DoSDLMaintenance(void)
 
 	// Fingers are hit-tested against the layout of the screen they were placed on
 	RefreshTouchLayout();
+	TouchControls_SyncContext(&gTouchState, &gTouchConfig, &gTouchLayout);	// before this frame's fingers arrive
 
 			/**********************/
 			/* DO SDL MAINTENANCE */
