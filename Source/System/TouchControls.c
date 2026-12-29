@@ -84,7 +84,11 @@ void TouchControls_ClearFingers(TouchControllerState* state)
 {
 	if (!state)
 		return;
-	// pointerX/Y and pointerHasPosition survive so the crosshair stays where it was.
+	// pointerX/Y and pointerHasPosition survive so the crosshair stays where it was, but
+	// count that position as reported: motion of a dropped finger must not be replayed
+	// (it would take the pointer back from a mouse that clicked in the same frame).
+	state->lastReportedPointerX = state->pointerX;
+	state->lastReportedPointerY = state->pointerY;
 	memset(state->fingers, 0, sizeof(state->fingers));
 	memset(state->controlPressed, 0, sizeof(state->controlPressed));
 	memset(state->latchedControlPressed, 0, sizeof(state->latchedControlPressed));

@@ -578,6 +578,16 @@ static void TestTapInFirstMenuFrame(void)
 	// The tap is reported once
 	TouchControls_Evaluate(&st, &kAuto, &menu);
 	CHECK(!st.output.pointerActive);
+
+	// A finger dropped by other input (a mouse click in the same frame) must not report
+	// its last motion, or touch would take the pointer back from the mouse
+	Press(&st, &kAuto, &menu, 3, 200.0f, 200.0f);
+	TouchControls_Evaluate(&st, &kAuto, &menu);
+	CHECK(st.output.pointerMoved);
+	Move(&st, &menu, 3, 260.0f, 220.0f);
+	TouchControls_HandleOtherDeviceInput(&st);
+	TouchControls_Evaluate(&st, &kAuto, &menu);
+	CHECK(!st.output.pointerMoved && !st.output.pointerActive);
 }
 
 static void TestHitboxMatchesSprite(void)

@@ -209,6 +209,7 @@ char				gTextInput[64];
 		/* VIRTUAL POINTER (TOUCH & GAMEPAD) */
 
 static PointerSource	gPointerSource = kPointerSource_Mouse;
+static float			gMouseReclaimMotion = 0.0f;		// mouse travel since touch/gamepad last moved the pointer
 static OGLPoint2D		gVirtualPointer = {320, 240};		// logical coords
 static bool				gVirtualLeftButton = false;
 static float			gGamepadEdgePush = 0;
@@ -427,6 +428,7 @@ static void SetVirtualPointer(OGLPoint2D pt, PointerSource source)
 
 	gPointerSource = source;
 	gVirtualPointer = pt;
+	gMouseReclaimMotion = 0.0f;
 
 	// Report the jump as mouse motion so hover-driven screens (pause menu) notice it.
 	float dx = (pt.x - oldPt.x) * (gGameWindowWidth / g2DLogicalWidth);
@@ -980,11 +982,16 @@ static void HandleSDLEvent(const SDL_Event* event, int* wheelX, int* wheelY)
 			gMouseMotionNow = true;
 			gMouseDeltaX += event->motion.xrel * gMouseDPIScaleX;
 			gMouseDeltaY += event->motion.yrel * gMouseDPIScaleY;
-			if (gPointerSource != kPointerSource_Mouse
-				&& fabsf(event->motion.xrel) + fabsf(event->motion.yrel) >= 2.0f)
+			if (gPointerSource != kPointerSource_Mouse)
 			{
-				gPointerSource = kPointerSource_Mouse;			// real mouse takes the pointer back
-				gVirtualLeftButton = false;
+				// Add up the travel so a slow mouse (one-pixel events) also takes the pointer back
+				gMouseReclaimMotion += fabsf(event->motion.xrel) + fabsf(event->motion.yrel);
+				if (gMouseReclaimMotion >= 2.0f)
+				{
+					gPointerSource = kPointerSource_Mouse;		// real mouse takes the pointer back
+					gVirtualLeftButton = false;
+					gMouseReclaimMotion = 0.0f;
+				}
 			}
 			if (gPointerSource == kPointerSource_Mouse)
 				gLastInputDevice = kInputDevice_KeyboardMouse;

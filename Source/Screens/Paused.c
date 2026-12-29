@@ -265,7 +265,7 @@ int	oldSelection = gPausedMenuSelection;
 	
 			/* SEE IF USE MOUSE DELTAS */
 			
-	else if (gMouseDeltaY != 0)
+	else if (gMouseDeltaX != 0 || gMouseDeltaY != 0)	// a touch tap can jump the pointer sideways only
 	{
 		gPausedMenuSelection = -1;
 

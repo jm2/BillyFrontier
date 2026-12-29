@@ -948,7 +948,7 @@ int		i = theNode->Kind;
 	{
 				
 		d = fabs(gCursor->Coord.y - theNode->Coord.y);
-		if (d < (MENU_FONT_SCALE/2))
+		if (d < (gMenuRowSpacing/2))					// rows are packed closer on long Settings pages
 		{
 			theNode->ColorFilter.r = 1.0;
 			theNode->ColorFilter.g = .5;
