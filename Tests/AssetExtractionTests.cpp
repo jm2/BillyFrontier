@@ -25,6 +25,43 @@ static std::string Read(const fs::path& path)
     return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
 
+// SDL 3 on Android opens a relative path from internal storage (which is also
+// SDL_GetPrefPath) before it looks in the APK. Model that lookup order.
+static PackagedAssetReader AndroidReader(const fs::path& internal, const fs::path& apk)
+{
+    return [internal, apk](const char* relativePath) {
+        for (const fs::path& base : {internal, apk})
+        {
+            const fs::path candidate = base / relativePath;
+            if (fs::is_regular_file(candidate))
+                return Read(candidate);
+        }
+        throw std::runtime_error(std::string("Couldn't read asset: ") + relativePath);
+    };
+}
+
+// Extract version 1 of the APK's assets, then install version 2 (new bytes and a new
+// content ID) and extract again, as an app update does. Returns the asset's bytes after.
+static std::string UpdateThroughAndroidLookup(const fs::path& scratch, bool useExtractionRoot)
+{
+    const fs::path internal = scratch / "internal";
+    const fs::path apk = scratch / "apk";
+    const fs::path root = useExtractionRoot ? AndroidAssetExtractionRoot(internal) : internal;
+    const PackagedAssetReader reader = AndroidReader(internal, apk);
+    Write(apk / "Data/System/gamecontrollerdb.txt", "controllers");
+    Write(apk / "Data/files.txt", "Data/System/gamecontrollerdb.txt\nData/asset.bin\n");
+    Write(apk / "Data/asset.bin", "v1 bytes");
+    Write(apk / "Data/content.sha256", std::string(64, 'd'));
+    ExtractAndroidAssets(root, reader);
+    Check(Read(root / "Data/asset.bin") == "v1 bytes", "Android model: initial extraction failed");
+
+    Write(apk / "Data/asset.bin", "v2 bytes");
+    Write(apk / "Data/content.sha256", std::string(64, 'e'));
+    ExtractAndroidAssets(root, reader);
+    Check(Read(root / "Data/.asset-content") == std::string(64, 'e'), "Android model: update not marked current");
+    return Read(root / "Data/asset.bin");
+}
+
 int main(int argc, char** argv)
 {
     try
@@ -80,6 +117,17 @@ int main(int argc, char** argv)
         try { ExtractAndroidAssets(destination); } catch (const std::exception&) { failed = true; }
         Check(failed, "unsafe manifest accepted");
         Check(Read(destination / "Data/asset.bin") == "new bytes", "unsafe manifest lost installed data");
+
+        // An app update must replace the unpacked assets with the APK's new bytes.
+        const fs::path android = fs::current_path() / "android";
+        Check(UpdateThroughAndroidLookup(android / "fixed", true) == "v2 bytes",
+              "app update kept the previously extracted assets");
+        Check(!fs::exists(android / "fixed/internal/Data"), "assets were unpacked where they shadow the APK");
+        // Control: unpacking straight into internal storage reproduces the stale copy,
+        // which shows the lookup model above is the one that matters.
+        Check(UpdateThroughAndroidLookup(android / "control", false) == "v1 bytes",
+              "Android lookup model no longer reproduces APK shadowing");
+
         std::cout << "Asset extraction tests passed.\n";
         return 0;
     }

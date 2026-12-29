@@ -40,7 +40,7 @@ static fs::path FindGameData(const char* executablePath)
 	char* prefPath = SDL_GetPrefPath("Pangea Software", GAME_NAME);
 	if (prefPath)
 	{
-		dataPath = fs::path(prefPath) / "Data";
+		dataPath = AndroidAssetExtractionRoot(prefPath) / "Data";
 		SDL_free(prefPath);
 		attemptNum = 3;
 		goto verify;
@@ -177,7 +177,7 @@ static void Boot(int argc, char** argv)
 		char* prefPath = SDL_GetPrefPath("Pangea Software", GAME_NAME);
 		if (!prefPath)
 			throw std::runtime_error("Couldn't locate Android asset storage.");
-		fs::path assetRoot(prefPath);
+		fs::path assetRoot = AndroidAssetExtractionRoot(prefPath);
 		SDL_free(prefPath);
 		ExtractAndroidAssets(assetRoot);
 	}
