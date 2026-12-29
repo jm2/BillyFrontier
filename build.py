@@ -522,11 +522,18 @@ if __name__ == "__main__":
 
     fatlog(f"{game_name} {game_ver} build script")
 
+    # The Windows steps assume a Visual Studio generator (MSBuild flags, per-config output
+    # folders). Without -G, drop an inherited CMAKE_GENERATOR (e.g. Ninja, which also rejects
+    # -A) so CMake picks the newest Visual Studio installed.
+    if SYSTEM == "Windows" and not args.G and os.environ.pop("CMAKE_GENERATOR", None):
+        log("Ignoring CMAKE_GENERATOR from the environment: pass -G to choose a Visual Studio generator.")
+
     # --deb / --rpm (Linux) select the package format and imply the package step; on their
     # own they run the whole pipeline so `build.py --deb` just works.
     if getattr(args, "deb", False) or getattr(args, "rpm", False):
+        steps_requested = args.dependencies or args.configure or args.build or args.package
         args.package = True
-        if not (args.dependencies or args.configure or args.build):
+        if not steps_requested:
             args.dependencies = True
             args.configure = True
             args.build = True

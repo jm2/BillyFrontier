@@ -113,9 +113,10 @@ int main(int argc, char** argv)
 
         Write("Data/content.sha256", std::string(64, 'c'));
         Write("Data/files.txt", "Data/../../outside\n");
-        failed = false;
-        try { ExtractAndroidAssets(destination); } catch (const std::exception&) { failed = true; }
-        Check(failed, "unsafe manifest accepted");
+        std::string refusal;
+        try { ExtractAndroidAssets(destination); } catch (const std::exception& error) { refusal = error.what(); }
+        // A missing-file error doesn't count: path validation must refuse it before any read.
+        Check(refusal.rfind("Unsafe asset path in manifest:", 0) == 0, "unsafe manifest not refused by path validation");
         Check(Read(destination / "Data/asset.bin") == "new bytes", "unsafe manifest lost installed data");
 
         // An app update must replace the unpacked assets with the APK's new bytes.
