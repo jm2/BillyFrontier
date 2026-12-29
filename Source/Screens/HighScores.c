@@ -87,6 +87,9 @@ void NewScore(Boolean justShowScores)
 	gAllowAudioKeys = false;					// dont interfere with name editing
 
 	gCursorIndex = 0;
+#if !__TVOS__
+	Boolean textInputStarted = false;			// the keyboard comes up once per name entry
+#endif
 
 	if (gLostGame)
 		PlaySong(SONG_LOSE, true);
@@ -142,8 +145,13 @@ void NewScore(Boolean justShowScores)
 			char* name = gHighScores[gNewScoreSlot].name;
 
 #if !__TVOS__		// tvOS: the Siri Remote edits the name arcade-style below instead of the system keyboard
-			if (!SDL_TextInputActive(gSDLWindow))
+			// Start text input once: dismissing the keyboard (Android Back) stops it, and
+			// restarting it here would bring the keyboard back before a tap can finish.
+			if (!textInputStarted)
+			{
+				textInputStarted = true;
 				SDL_StartTextInput(gSDLWindow);				// brings up the on-screen keyboard on phones & tablets
+			}
 #endif
 
 			if (GetNewKeyState(SDL_SCANCODE_RETURN) || GetNewKeyState(SDL_SCANCODE_KP_ENTER)
