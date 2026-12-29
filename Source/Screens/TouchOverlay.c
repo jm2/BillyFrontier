@@ -26,8 +26,8 @@ void DrawTouchControls(void)
 	OGL_PushState();
 	SetInfobarSpriteState(0);
 
-	if (gGamePrefs.anaglyph)
-		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);	// draw over both eyes
+	if (gGamePrefs.anaglyph)								// draw over both eyes; grayscale anaglyph never
+		glColorMask(GL_TRUE, gGamePrefs.anaglyphColor, GL_TRUE, GL_TRUE);	// clears green, so leave it alone
 	glDisable(GL_FOG);
 
 	for (int i = 0; i < layout->numButtons; i++)
