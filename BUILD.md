@@ -18,6 +18,8 @@ python3 build.py --dependencies --configure --build
 
 On Linux, `--deb` or `--rpm` packages the game as a native package instead of an AppImage.
 
+On Windows, `build.py` lets CMake pick the newest Visual Studio installed. To choose one, pass its generator, e.g. `-G "Visual Studio 17 2022"`, or `-G "Visual Studio 18 2026"` (that one needs CMake 4.2+).
+
 If you already cloned without `--recurse-submodules`, populate the pinned source dependencies with:
 
 ```
