@@ -28,11 +28,13 @@ pkgver() {
 
 build() {
 	cd "$startdir"
+	# No tests: this package runs none (there is no check()), and configuring them needs Python.
 	cmake -S . -B build-arch -G Ninja \
 		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		-DBF_INSTALL=ON \
 		-DBUILD_SDL_FROM_SOURCE=ON \
 		-DBF_BUNDLE_SDL=ON \
+		-DBUILD_TESTING=OFF \
 		-DCMAKE_INSTALL_PREFIX=/usr
 	cmake --build build-arch
 }

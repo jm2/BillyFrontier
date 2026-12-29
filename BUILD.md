@@ -177,6 +177,7 @@ CI runs the smoke tests on the desktop OpenGL build, again with ASan/UBSan, and 
 
 1. Set `GAME_VERSION` in `version.properties`, and bump `ANDROID_VERSION_CODE` and `APPLE_BUILD_NUMBER`.
 1. Give the version its date in `CHANGELOG.md`, and add a matching `<release>` entry at the top of the AppStream metainfo.
+1. Commit those changes and push them, so the tag below points at them.
 1. Push a `v<GAME_VERSION>` tag. The release workflow builds Windows (x64 and ARM64), macOS, Linux (AppImage, .deb, .rpm and Flatpak for x86_64 and aarch64, plus an Arch package), Android, iOS, tvOS and a source archive that includes the submodules, then publishes them together.
 
 ## Licensing packaged builds

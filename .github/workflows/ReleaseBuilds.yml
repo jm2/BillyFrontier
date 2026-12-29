@@ -48,6 +48,9 @@ jobs:
           GAME_VERSION: ${{ steps.version.outputs.game_version }}
         run: test "$RELEASE_TAG" = "v$GAME_VERSION"
       - name: Require the AppStream metainfo to list this version
+        # Releases only: between releases a manual smoke build runs with a GAME_VERSION that
+        # the metainfo doesn't list yet (it gets its entry when the release is cut).
+        if: ${{ github.event_name == 'push' }}
         env:
           GAME_VERSION: ${{ steps.version.outputs.game_version }}
         run: |
