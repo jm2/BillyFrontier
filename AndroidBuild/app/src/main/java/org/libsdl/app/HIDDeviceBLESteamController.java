@@ -460,25 +460,12 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
     //////////////////////////////////////////////////////////////////////////////////////////////////////
 
     // Called from a GATT callback. Only completes the current operation if the callback answers
-    // it: a late callback for an operation that was retired after it stalled must not complete
-    // the operation that replaced it.
+    // it. Android allows one request at a time on a GATT client and refuses any other until the
+    // outstanding one calls back, so a started operation stays current until its callback.
     private void finishCurrentGattOperation(GattOperation.Operation kind, UUID uuid) {
         synchronized (mOperations) {
             if (mCurrentOperation != null && mCurrentOperation.mStarted && mCurrentOperation.matches(kind, uuid)) {
                 mCurrentOperation = null;
-            }
-        }
-        executeNextGattOperation();
-    }
-
-    // Takes an operation out of the queue whether or not it has started, so whatever is queued
-    // behind it can run. A callback that arrives for it later is ignored.
-    private void retireGattOperation(GattOperation op) {
-        synchronized (mOperations) {
-            if (mCurrentOperation == op) {
-                mCurrentOperation = null;
-            } else {
-                mOperations.remove(op);
             }
         }
         executeNextGattOperation();
@@ -557,7 +544,7 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
     private void enableNotification(UUID chrUuid) {
         // Add a 500ms delay to notification write for Amazon Fire TV devices, as otherwise if we do this too quickly after connecting
         // it will return success and then silently drop the operation on the floor.
-        final GattOperation op = HIDDeviceBLESteamController.GattOperation.enableNotification(mGatt, chrUuid, 500);
+        GattOperation op = HIDDeviceBLESteamController.GattOperation.enableNotification(mGatt, chrUuid, 500);
         queueGattOperation(op);
 
         // Amazon Fire devices can also silently timeout on writeDescriptor, so
@@ -577,10 +564,8 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
                 }
 
                 if (!finalThis.mHasEnabledNotifications) {
-                    // A write that never called back still holds up the queue, which would keep
-                    // both the retry and the Valve-mode write below from running.
-                    finalThis.retireGattOperation(op);
-
+                    // The write below and the Valve-mode write queue behind a first write that
+                    // hasn't called back: Android refuses either one until it does.
                     if (finalThis.mHasSeenInputUpdate) {
                         // Amazon Five devices may have enabled notifications on the input characteristic and not given us a callback. If we've seen
                         // input reports, though, somewhat by definition notifications are enabled.
