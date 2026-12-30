@@ -42,8 +42,9 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
     // Set from Binder callback threads and read on the main thread. Only claimRegistration()
     // sets it, under mClientLock; shutdown() clears it.
     private volatile boolean mIsRegistered = false;
-    // Held while the GATT client is replaced, and by callbacks that change setup state, so a
-    // late callback from a replaced client can't change the state of its replacement.
+    // Held while the GATT client is replaced, and wherever setup state or the operation queue
+    // changes for a client, so a late callback from a replaced client can't change its
+    // replacement's state. Always taken before mOperations, never after.
     private final Object mClientLock = new Object();
     private boolean mIsConnected = false;
     private boolean mIsChromebook = false;
@@ -351,7 +352,7 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
                 else if (!isRegistered()) {
                     if (mGatt.getServices().size() > 0) {
                         Log.v(TAG, "Chromebook: We are connected to a controller, but never got our registration.  Trying to recover.");
-                        probeService(this);
+                        probeService(mGatt);
                     }
                     else {
                         Log.v(TAG, "Chromebook: We are connected to a controller, but never discovered services.  Trying to recover.");
@@ -406,6 +407,17 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
         }
     }
 
+    // Counts a failed Valve-mode write on gatt and returns the count, or -1 if gatt has been
+    // replaced: the count belongs to the replacement then.
+    private int countValveModeFailure(BluetoothGatt gatt) {
+        synchronized (mClientLock) {
+            if (gatt == null || gatt != mGatt) {
+                return -1;
+            }
+            return ++mValveModeFailures;
+        }
+    }
+
     private boolean claimRegistration(BluetoothGatt gatt) {
         synchronized (mClientLock) {
             if (mIsRegistered || gatt == null || gatt != mGatt) {
@@ -416,7 +428,9 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
         }
     }
 
-    private boolean probeService(HIDDeviceBLESteamController controller) {
+    // Sets up the controller on gatt, the client whose services were discovered. Its operations
+    // are queued for gatt, so they're dropped if gatt has been replaced in the meantime.
+    private boolean probeService(BluetoothGatt gatt) {
 
         if (isRegistered()) {
             return true;
@@ -426,9 +440,13 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
             return false;
         }
 
-        Log.v(TAG, "probeService controller=" + controller);
+        if (gatt == null) {
+            return false;
+        }
 
-        for (BluetoothGattService service : mGatt.getServices()) {
+        Log.v(TAG, "probeService controller=" + this);
+
+        for (BluetoothGattService service : gatt.getServices()) {
             if (service.getUuid().equals(steamControllerService)) {
                 Log.v(TAG, "Found Valve steam controller service " + service.getUuid());
 
@@ -474,7 +492,7 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
                         // Start notifications
                         BluetoothGattDescriptor cccd = chr.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"));
                         if (cccd != null) {
-                            enableNotification(chr.getUuid());
+                            enableNotification(gatt, chr.getUuid());
                         }
                     }
                 }
@@ -482,7 +500,7 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
             }
         }
 
-        if ((mGatt.getServices().size() == 0) && mIsChromebook && !mIsReconnecting) {
+        if ((gatt.getServices().size() == 0) && mIsChromebook && !mIsReconnecting) {
             Log.e(TAG, "Chromebook: Discovered services were empty; this almost certainly means the BtGatt.ContextMap bug has bitten us.");
             mIsConnected = false;
             mIsReconnecting = true;
@@ -607,17 +625,24 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
         }, SETUP_GATT_OPERATION_TIMEOUT_MS);
     }
 
+    // Drops op if the client it was made for has been replaced. It takes the lock the replacement
+    // holds, so a late callback from a replaced client can't add work to its replacement's queue.
     private void queueGattOperation(GattOperation op) {
-        synchronized (mOperations) {
-            mOperations.add(op);
+        synchronized (mClientLock) {
+            if (op.mGatt == null || op.mGatt != mGatt) {
+                return;
+            }
+            synchronized (mOperations) {
+                mOperations.add(op);
+            }
         }
         executeNextGattOperation();
     }
 
-    private void enableNotification(UUID chrUuid) {
+    private void enableNotification(BluetoothGatt gatt, UUID chrUuid) {
         // Add a 500ms delay to notification write for Amazon Fire TV devices, as otherwise if we do this too quickly after connecting
         // it will return success and then silently drop the operation on the floor.
-        GattOperation op = HIDDeviceBLESteamController.GattOperation.enableNotification(mGatt, chrUuid, 500);
+        GattOperation op = HIDDeviceBLESteamController.GattOperation.enableNotification(gatt, chrUuid, 500);
         queueGattOperation(op);
 
         // Amazon Fire devices can also silently timeout on writeDescriptor, so
@@ -628,11 +653,17 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
         //
         final HIDDeviceBLESteamController finalThis = this;
         final UUID finalUuid = chrUuid;
+        final BluetoothGatt finalGatt = gatt;
         mHandler.postDelayed(new Runnable() {
             @Override
             public void run() {
                 if (finalThis.mManager == null) {
                     // We've been shut down
+                    return;
+                }
+
+                if (finalThis.mGatt != finalGatt) {
+                    // The client was replaced, and its replacement runs its own check
                     return;
                 }
 
@@ -644,13 +675,14 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
                         // Amazon Five devices may have enabled notifications on the input characteristic and not given us a callback. If we've seen
                         // input reports, though, somewhat by definition notifications are enabled.
                         Log.w(TAG, "WriteDescriptor has never returned, but we've seen input reports. Moving on with controller initialization.");
-                        finalThis.mHasEnabledNotifications = true;
-                        finalThis.enableValveMode();
+                        if (finalThis.markNotificationsEnabled(finalGatt)) {
+                            finalThis.enableValveMode(finalGatt);
+                        }
                         return;
                     }
 
                     // Give one more try.
-                    GattOperation retry = HIDDeviceBLESteamController.GattOperation.enableNotification(finalThis.mGatt, finalUuid, 500);
+                    GattOperation retry = HIDDeviceBLESteamController.GattOperation.enableNotification(finalGatt, finalUuid, 500);
                     finalThis.queueGattOperation(retry);
                 }
             }
@@ -725,7 +757,7 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
                     mGatt.requestMtu(517);
                 }
 
-                probeService(this);
+                probeService(gatt);
             }
         }
     }
@@ -764,11 +796,16 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
                         Log.v(TAG, "Registering Steam Controller with ID: " + getId());
                         mManager.HIDDeviceConnected(getId(), getIdentifier(), getVendorId(), getProductId(), getSerialNumber(), getVersion(), getManufacturerName(), getProductName(), 0, 0, 0, 0, true, mReportId);
                     }
-                } else if (++mValveModeFailures < VALVE_MODE_MAX_ATTEMPTS) {
-                    Log.w(TAG, "Entering Valve mode failed with status " + status + ", trying again");
-                    enableValveMode();
                 } else {
-                    Log.e(TAG, "Entering Valve mode failed with status " + status + "; giving up");
+                    int failures = countValveModeFailure(gatt);
+                    if (failures < 0) {
+                        // The client was replaced, and its replacement starts setup again
+                    } else if (failures < VALVE_MODE_MAX_ATTEMPTS) {
+                        Log.w(TAG, "Entering Valve mode failed with status " + status + ", trying again");
+                        enableValveMode(gatt);
+                    } else {
+                        Log.e(TAG, "Entering Valve mode failed with status " + status + "; giving up");
+                    }
                 }
             }
         }
@@ -796,9 +833,10 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
         //Log.v(TAG, "onDescriptorRead status=" + status);
     }
 
-    private void enableValveMode()
+    // Called for gatt, the client whose notifications are on. Does nothing if gatt has been
+    // replaced: registration and the queue both check the client under the replacement's lock.
+    private void enableValveMode(BluetoothGatt gatt)
     {
-        BluetoothGatt gatt = mGatt;
         if (gatt == null)
             return;
         BluetoothGattService valveService = gatt.getService(steamControllerService);
@@ -820,7 +858,7 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
                 // write like any other, so it waits for its turn and its callback completes it,
                 // not whatever operation happens to be current.
                 Log.v(TAG, "Writing report characteristic to enter valve mode");
-                writeCharacteristic(reportCharacteristic, enterValveMode);
+                queueGattOperation(HIDDeviceBLESteamController.GattOperation.writeCharacteristic(gatt, reportCharacteristic, enterValveMode));
             }
         }
     }
@@ -836,7 +874,7 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
         if (chr.getUuid().equals(mInputCharacteristic)) {
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 if (markNotificationsEnabled(gatt)) {
-                    enableValveMode();
+                    enableValveMode(gatt);
                 }
             } else {
                 // Leave notifications marked off, so the delayed check in enableNotification() retries.
@@ -932,7 +970,7 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
         if (!isRegistered()) {
             Log.e(TAG, "Attempted writeReport before Steam Controller is registered!");
             if (mIsConnected) {
-                probeService(this);
+                probeService(mGatt);
             }
             return -1;
         }
@@ -977,7 +1015,7 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
         if (!isRegistered()) {
             Log.e(TAG, "Attempted readReport before Steam Controller is registered!");
             if (mIsConnected) {
-                probeService(this);
+                probeService(mGatt);
             }
             return false;
         }
