@@ -39,8 +39,10 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
     private int mDeviceId;
     // Replaced from Binder callback threads, so read it fresh everywhere.
     private volatile BluetoothGatt mGatt;
-    // Set from Binder callback threads and read by the setup watchdog on the main thread.
+    // Set from Binder callback threads and read on the main thread. Only claimRegistration()
+    // sets it, under mRegistrationLock; shutdown() clears it.
     private volatile boolean mIsRegistered = false;
+    private final Object mRegistrationLock = new Object();
     private boolean mIsConnected = false;
     private boolean mIsChromebook = false;
     private boolean mIsReconnecting = false;
@@ -385,8 +387,17 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
         return mIsRegistered;
     }
 
-    private void setRegistered() {
-        mIsRegistered = true;
+    // Marks the controller registered for the client that finished setting it up, unless the
+    // setup watchdog has replaced that client. It takes the watchdog's lock, so a registration
+    // can't survive the replacement of the client that produced it.
+    private boolean claimRegistration(BluetoothGatt gatt) {
+        synchronized (mRegistrationLock) {
+            if (mIsRegistered || gatt == null || gatt != mGatt) {
+                return false;
+            }
+            mIsRegistered = true;
+            return true;
+        }
     }
 
     private boolean probeService(HIDDeviceBLESteamController controller) {
@@ -552,24 +563,28 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
         mHandler.postDelayed(new Runnable() {
             @Override
             public void run() {
-                synchronized (mOperations) {
-                    if (mCurrentOperation != op) {
-                        // It called back, or a reconnect or shutdown dropped it
+                // Held across the check and the replacement, so a callback can't register the
+                // controller in between for the client about to be replaced.
+                synchronized (mRegistrationLock) {
+                    synchronized (mOperations) {
+                        if (mCurrentOperation != op) {
+                            // It called back, or a reconnect or shutdown dropped it
+                            return;
+                        }
+                    }
+                    if (mManager == null || mIsRegistered) {
                         return;
                     }
-                }
-                if (mManager == null || isRegistered()) {
-                    return;
-                }
 
-                if (mSetupStallReconnects >= SETUP_STALL_MAX_RECONNECTS) {
-                    Log.e(TAG, "GATT operation " + op.mOp + " for " + op.mUuid + " never called back, and setup has already reconnected " + mSetupStallReconnects + " times; giving up");
-                    return;
+                    if (mSetupStallReconnects >= SETUP_STALL_MAX_RECONNECTS) {
+                        Log.e(TAG, "GATT operation " + op.mOp + " for " + op.mUuid + " never called back, and setup has already reconnected " + mSetupStallReconnects + " times; giving up");
+                        return;
+                    }
+                    ++mSetupStallReconnects;
+                    Log.w(TAG, "GATT operation " + op.mOp + " for " + op.mUuid + " hasn't called back after " + SETUP_GATT_OPERATION_TIMEOUT_MS + " ms; reconnecting (" + mSetupStallReconnects + " of " + SETUP_STALL_MAX_RECONNECTS + ")");
+                    mIsReconnecting = true;
+                    replaceGattClient();
                 }
-                ++mSetupStallReconnects;
-                Log.w(TAG, "GATT operation " + op.mOp + " for " + op.mUuid + " hasn't called back after " + SETUP_GATT_OPERATION_TIMEOUT_MS + " ms; reconnecting (" + mSetupStallReconnects + " of " + SETUP_STALL_MAX_RECONNECTS + ")");
-                mIsReconnecting = true;
-                replaceGattClient();
             }
         }, SETUP_GATT_OPERATION_TIMEOUT_MS);
     }
@@ -727,9 +742,10 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
             // Only register controller with the native side once it has been fully configured
             if (!isRegistered()) {
                 if (status == BluetoothGatt.GATT_SUCCESS) {
-                    Log.v(TAG, "Registering Steam Controller with ID: " + getId());
-                    mManager.HIDDeviceConnected(getId(), getIdentifier(), getVendorId(), getProductId(), getSerialNumber(), getVersion(), getManufacturerName(), getProductName(), 0, 0, 0, 0, true, mReportId);
-                    setRegistered();
+                    if (claimRegistration(gatt)) {
+                        Log.v(TAG, "Registering Steam Controller with ID: " + getId());
+                        mManager.HIDDeviceConnected(getId(), getIdentifier(), getVendorId(), getProductId(), getSerialNumber(), getVersion(), getManufacturerName(), getProductName(), 0, 0, 0, 0, true, mReportId);
+                    }
                 } else if (++mValveModeFailures < VALVE_MODE_MAX_ATTEMPTS) {
                     Log.w(TAG, "Entering Valve mode failed with status " + status + ", trying again");
                     enableValveMode();
@@ -777,10 +793,9 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
                 // For Triton we just mark things registered. Only once: both the notification
                 // write and its retry can complete, and the native side would list a second
                 // controller for a repeated HIDDeviceConnected.
-                if (!isRegistered()) {
+                if (claimRegistration(gatt)) {
                     Log.v(TAG, "Registering Triton Steam Controller with ID: " + getId());
                     mManager.HIDDeviceConnected(getId(), getIdentifier(), getVendorId(), getProductId(), getSerialNumber(), getVersion(), getManufacturerName(), getProductName(), 0, 0, 0, 0, true, mReportId);
-                    setRegistered();
                 }
             } else {
                 // For the original controller, we need to manually enter Valve mode. Queue the
