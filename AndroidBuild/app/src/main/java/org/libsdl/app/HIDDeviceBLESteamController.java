@@ -40,9 +40,11 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
     // Replaced from Binder callback threads, so read it fresh everywhere.
     private volatile BluetoothGatt mGatt;
     // Set from Binder callback threads and read on the main thread. Only claimRegistration()
-    // sets it, under mRegistrationLock; shutdown() clears it.
+    // sets it, under mClientLock; shutdown() clears it.
     private volatile boolean mIsRegistered = false;
-    private final Object mRegistrationLock = new Object();
+    // Held while the GATT client is replaced, and by callbacks that change setup state, so a
+    // late callback from a replaced client can't change the state of its replacement.
+    private final Object mClientLock = new Object();
     private boolean mIsConnected = false;
     private boolean mIsChromebook = false;
     private boolean mIsReconnecting = false;
@@ -190,8 +192,8 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
         }
 
         // Whether a GATT callback of this kind, for this characteristic, answers this operation.
-        boolean matches(Operation op, UUID uuid) {
-            return mOp == op && mUuid.equals(uuid);
+        boolean matches(BluetoothGatt gatt, Operation op, UUID uuid) {
+            return mGatt == gatt && mOp == op && mUuid.equals(uuid);
         }
 
         public int getDelayMs() { return mDelayMs; }
@@ -293,18 +295,20 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
     // their way are dropped by isCurrentGatt(). Operations queued for the old client can't
     // complete on it, so setup starts again from scratch on the new one.
     private void replaceGattClient() {
-        BluetoothGatt old = mGatt;
-        if (old != null) {
-            closeGattClient(old);
+        synchronized (mClientLock) {
+            BluetoothGatt old = mGatt;
+            if (old != null) {
+                closeGattClient(old);
+            }
+            synchronized (mOperations) {
+                mCurrentOperation = null;
+                mOperations.clear();
+            }
+            mHasEnabledNotifications = false;
+            mHasSeenInputUpdate = false;
+            mValveModeFailures = 0;
+            mGatt = connectGatt(false);
         }
-        synchronized (mOperations) {
-            mCurrentOperation = null;
-            mOperations.clear();
-        }
-        mHasEnabledNotifications = false;
-        mHasSeenInputUpdate = false;
-        mValveModeFailures = 0;
-        mGatt = connectGatt(false);
     }
 
     private static void closeGattClient(BluetoothGatt gatt) {
@@ -387,11 +391,23 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
         return mIsRegistered;
     }
 
-    // Marks the controller registered for the client that finished setting it up, unless the
-    // setup watchdog has replaced that client. It takes the watchdog's lock, so a registration
+    // Marks the controller registered for the client that finished setting it up, unless that
+    // client has been replaced. It takes the lock the replacement holds, so a registration
     // can't survive the replacement of the client that produced it.
+    // Records that notifications are on, unless gatt has been replaced: its replacement has to
+    // enable them again.
+    private boolean markNotificationsEnabled(BluetoothGatt gatt) {
+        synchronized (mClientLock) {
+            if (gatt == null || gatt != mGatt) {
+                return false;
+            }
+            mHasEnabledNotifications = true;
+            return true;
+        }
+    }
+
     private boolean claimRegistration(BluetoothGatt gatt) {
-        synchronized (mRegistrationLock) {
+        synchronized (mClientLock) {
             if (mIsRegistered || gatt == null || gatt != mGatt) {
                 return false;
             }
@@ -482,10 +498,12 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
 
     // Called from a GATT callback. Only completes the current operation if the callback answers
     // it. Android allows one request at a time on a GATT client and refuses any other until the
-    // outstanding one calls back, so a started operation stays current until its callback.
-    private void finishCurrentGattOperation(GattOperation.Operation kind, UUID uuid) {
+    // outstanding one calls back, so a started operation stays current until its callback. The
+    // client must match too: a late callback from a replaced client mustn't complete an
+    // operation of its replacement on the same characteristic.
+    private void finishCurrentGattOperation(BluetoothGatt gatt, GattOperation.Operation kind, UUID uuid) {
         synchronized (mOperations) {
-            if (mCurrentOperation != null && mCurrentOperation.mStarted && mCurrentOperation.matches(kind, uuid)) {
+            if (mCurrentOperation != null && mCurrentOperation.mStarted && mCurrentOperation.matches(gatt, kind, uuid)) {
                 mCurrentOperation = null;
             }
         }
@@ -565,7 +583,7 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
             public void run() {
                 // Held across the check and the replacement, so a callback can't register the
                 // controller in between for the client about to be replaced.
-                synchronized (mRegistrationLock) {
+                synchronized (mClientLock) {
                     synchronized (mOperations) {
                         if (mCurrentOperation != op) {
                             // It called back, or a reconnect or shutdown dropped it
@@ -728,7 +746,7 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
             }
         }
 
-        finishCurrentGattOperation(GattOperation.Operation.CHR_READ, characteristic.getUuid());
+        finishCurrentGattOperation(gatt, GattOperation.Operation.CHR_READ, characteristic.getUuid());
     }
 
     @Override
@@ -755,7 +773,7 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
             }
         }
 
-        finishCurrentGattOperation(GattOperation.Operation.CHR_WRITE, characteristic.getUuid());
+        finishCurrentGattOperation(gatt, GattOperation.Operation.CHR_WRITE, characteristic.getUuid());
     }
 
     @Override
@@ -817,15 +835,16 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
 
         if (chr.getUuid().equals(mInputCharacteristic)) {
             if (status == BluetoothGatt.GATT_SUCCESS) {
-                mHasEnabledNotifications = true;
-                enableValveMode();
+                if (markNotificationsEnabled(gatt)) {
+                    enableValveMode();
+                }
             } else {
                 // Leave notifications marked off, so the delayed check in enableNotification() retries.
                 Log.w(TAG, "Enabling input notifications failed with status " + status);
             }
         }
 
-        finishCurrentGattOperation(GattOperation.Operation.ENABLE_NOTIFICATION, chr.getUuid());
+        finishCurrentGattOperation(gatt, GattOperation.Operation.ENABLE_NOTIFICATION, chr.getUuid());
     }
 
     @Override
