@@ -40,7 +40,7 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
     // Replaced from Binder callback threads, so read it fresh everywhere.
     private volatile BluetoothGatt mGatt;
     // Set from Binder callback threads and read on the main thread. Only claimRegistration()
-    // sets it, under mClientLock; shutdown() clears it.
+    // sets it and shutdown() clears it, both under mClientLock.
     private volatile boolean mIsRegistered = false;
     // Held while the GATT client is replaced, and wherever setup state or the operation queue
     // changes for a client, so a late callback from a replaced client can't change its
@@ -49,8 +49,9 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
     private boolean mIsConnected = false;
     private boolean mIsChromebook = false;
     private boolean mIsReconnecting = false;
-    private boolean mHasEnabledNotifications = false;
-    private boolean mHasSeenInputUpdate = false;
+    // Set from Binder callback threads, under mClientLock, and read on the main thread.
+    private volatile boolean mHasEnabledNotifications = false;
+    private volatile boolean mHasSeenInputUpdate = false;
     private boolean mFrozen = false;
     private LinkedList<GattOperation> mOperations;
     GattOperation mCurrentOperation = null;
@@ -297,6 +298,10 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
     // complete on it, so setup starts again from scratch on the new one.
     private void replaceGattClient() {
         synchronized (mClientLock) {
+            if (mManager == null) {
+                // Shut down, possibly while a callback that wanted a new client was on its way
+                return;
+            }
             BluetoothGatt old = mGatt;
             if (old != null) {
                 closeGattClient(old);
@@ -392,11 +397,20 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
         return mIsRegistered;
     }
 
-    // Marks the controller registered for the client that finished setting it up, unless that
-    // client has been replaced. It takes the lock the replacement holds, so a registration
-    // can't survive the replacement of the client that produced it.
     // Records that notifications are on, unless gatt has been replaced: its replacement has to
     // enable them again.
+    // Records that input has arrived, unless gatt has been replaced: the replacement's delayed
+    // notification check must not take a replaced client's input as its own.
+    private boolean markInputSeen(BluetoothGatt gatt) {
+        synchronized (mClientLock) {
+            if (gatt == null || gatt != mGatt) {
+                return false;
+            }
+            mHasSeenInputUpdate = true;
+            return true;
+        }
+    }
+
     private boolean markNotificationsEnabled(BluetoothGatt gatt) {
         synchronized (mClientLock) {
             if (gatt == null || gatt != mGatt) {
@@ -418,13 +432,17 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
         }
     }
 
-    private boolean claimRegistration(BluetoothGatt gatt) {
+    // Marks the controller registered for the client that finished setting it up, unless that
+    // client has been replaced or the controller shut down. It takes the lock the replacement
+    // and shutdown hold, so a registration can't survive the replacement of the client that
+    // produced it. Returns the manager to report the controller to, or null if not claimed.
+    private HIDDeviceManager claimRegistration(BluetoothGatt gatt) {
         synchronized (mClientLock) {
-            if (mIsRegistered || gatt == null || gatt != mGatt) {
-                return false;
+            if (mIsRegistered || mManager == null || gatt == null || gatt != mGatt) {
+                return null;
             }
             mIsRegistered = true;
-            return true;
+            return mManager;
         }
     }
 
@@ -771,7 +789,10 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
 
         if (characteristic.getUuid().equals(reportCharacteristic) && !mFrozen) {
             if (status == BluetoothGatt.GATT_SUCCESS) {
-                mManager.HIDDeviceReportResponse(getId(), characteristic.getValue());
+                HIDDeviceManager manager = mManager;
+                if (manager != null) {
+                    manager.HIDDeviceReportResponse(getId(), characteristic.getValue());
+                }
             } else {
                 // The value isn't this read's, so send nothing: the native read times out and fails.
                 Log.w(TAG, "Feature report read failed with status " + status);
@@ -792,9 +813,10 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
             // Only register controller with the native side once it has been fully configured
             if (!isRegistered()) {
                 if (status == BluetoothGatt.GATT_SUCCESS) {
-                    if (claimRegistration(gatt)) {
+                    HIDDeviceManager manager = claimRegistration(gatt);
+                    if (manager != null) {
                         Log.v(TAG, "Registering Steam Controller with ID: " + getId());
-                        mManager.HIDDeviceConnected(getId(), getIdentifier(), getVendorId(), getProductId(), getSerialNumber(), getVersion(), getManufacturerName(), getProductName(), 0, 0, 0, 0, true, mReportId);
+                        manager.HIDDeviceConnected(getId(), getIdentifier(), getVendorId(), getProductId(), getSerialNumber(), getVersion(), getManufacturerName(), getProductName(), 0, 0, 0, 0, true, mReportId);
                     }
                 } else {
                     int failures = countValveModeFailure(gatt);
@@ -823,8 +845,14 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
         }
 
         if (characteristic.getUuid().equals(mInputCharacteristic) && !mFrozen) {
-            mHasSeenInputUpdate = true;
-            mManager.HIDDeviceInputReport(getId(), characteristic.getValue());
+            if (!mHasSeenInputUpdate && !markInputSeen(gatt)) {
+                // Replaced since the check above
+                return;
+            }
+            HIDDeviceManager manager = mManager;
+            if (manager != null) {
+                manager.HIDDeviceInputReport(getId(), characteristic.getValue());
+            }
         }
     }
 
@@ -849,9 +877,10 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
                 // For Triton we just mark things registered. Only once: both the notification
                 // write and its retry can complete, and the native side would list a second
                 // controller for a repeated HIDDeviceConnected.
-                if (claimRegistration(gatt)) {
+                HIDDeviceManager manager = claimRegistration(gatt);
+                if (manager != null) {
                     Log.v(TAG, "Registering Triton Steam Controller with ID: " + getId());
-                    mManager.HIDDeviceConnected(getId(), getIdentifier(), getVendorId(), getProductId(), getSerialNumber(), getVersion(), getManufacturerName(), getProductName(), 0, 0, 0, 0, true, mReportId);
+                    manager.HIDDeviceConnected(getId(), getIdentifier(), getVendorId(), getProductId(), getSerialNumber(), getVersion(), getManufacturerName(), getProductName(), 0, 0, 0, 0, true, mReportId);
                 }
             } else {
                 // For the original controller, we need to manually enter Valve mode. Queue the
@@ -1042,18 +1071,23 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
     public void shutdown() {
         close();
 
-        BluetoothGatt g = mGatt;
-        if (g != null) {
-            closeGattClient(g);
-            mGatt = null;
-        }
-        mManager = null;
-        mIsRegistered = false;
-        mIsConnected = false;
-        synchronized (mOperations) {
-            // Also drops the current operation, so a runnable still posted for it does nothing.
-            mCurrentOperation = null;
-            mOperations.clear();
+        // Under the lock a replacement holds, so one already under way finishes first and its
+        // client is closed here, and a later one sees the shutdown and connects nothing. Nothing
+        // under this lock takes the HIDDeviceManager lock that the caller holds.
+        synchronized (mClientLock) {
+            BluetoothGatt g = mGatt;
+            if (g != null) {
+                closeGattClient(g);
+                mGatt = null;
+            }
+            mManager = null;
+            mIsRegistered = false;
+            mIsConnected = false;
+            synchronized (mOperations) {
+                // Also drops the current operation, so a runnable still posted for it does nothing.
+                mCurrentOperation = null;
+                mOperations.clear();
+            }
         }
     }
 
