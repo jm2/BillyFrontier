@@ -14,6 +14,10 @@
 #include "stb_image.h"
 #include "ogl_functions.h"
 
+#if BF_USE_GL4ES
+#include <gl4esinit.h>
+#endif
+
 /****************************/
 /*    PROTOTYPES            */
 /****************************/
@@ -25,6 +29,10 @@ static void OGL_SetStyles(OGLSetupInputType *setupDefPtr);
 static void OGL_CreateLights(OGLLightDefType *lightDefPtr);
 static void OGL_InitFont(void);
 static void OGL_FreeFont(void);
+static void OGL_QueryMaxAnisotropy(void);
+#if BF_USE_GL4ES
+static void OGL_ConvertTextureForGLES(void* imageMemory, int width, int height, GLint* srcFormat, GLint* destFormat, GLint* dataType);
+#endif
 
 static void	ConvertTextureToColorAnaglyph(void *imageMemory, short width, short height, GLint srcFormat, GLint dataType);
 static void	ConvertTextureToGrey(void *imageMemory, short width, short height, GLint srcFormat, GLint dataType);
@@ -60,6 +68,10 @@ static	Boolean					gDoAnisotropy 			= true;
 static	float 					gMaxAnisotropy = 1.0;
 
 SDL_GLContext			gAGLContext = nil;
+
+#if BF_USE_GL4ES
+static Boolean			gGL4ESInitialized = false;
+#endif
 
 
 OGLMatrix4x4	gViewToFrustumMatrix,gWorldToViewMatrix,gWorldToFrustumMatrix;
@@ -250,13 +262,33 @@ static void OGL_CreateDrawContext(void)
 	if (!gAGLContext)
 		DoFatalAlert(SDL_GetError());
 
-	GAME_ASSERT(glGetError() == GL_NO_ERROR);
-
-
 			/* ACTIVATE CONTEXT */
 
 	bool mkc = SDL_GL_MakeCurrent(gSDLWindow, gAGLContext);
 	GAME_ASSERT_MESSAGE(mkc, SDL_GetError());
+
+#if BF_USE_GL4ES
+			/* BRING UP GL4ES ON TOP OF THE NATIVE GLES CONTEXT */
+			//
+			// gl4es is built with NO_INIT_CONSTRUCTOR/NOEGL, so it must be initialized
+			// explicitly against the context the game actually renders with.
+			//
+			// On Linux, gl4es saves compiled shaders to $HOME/.gl4es.psa when the driver
+			// supports program binaries. The mobile builds never write that file (iOS/tvOS
+			// lack the code path and Android apps have no HOME), so keep the desktop gl4es
+			// build the same and out of the player's home folder. Setting LIBGL_NOPSA=0 in
+			// the environment turns the cache back on.
+			//
+
+	SDL_setenv_unsafe("LIBGL_NOPSA", "1", 0);
+	set_getprocaddress((void* (*)(const char*)) SDL_GL_GetProcAddress);
+	initialize_gl4es();
+	gGL4ESInitialized = true;
+	while (glGetError() != GL_NO_ERROR)
+		;
+#endif
+
+	GAME_ASSERT(glGetError() == GL_NO_ERROR);
 
 			/* ENABLE VSYNC */
 
@@ -291,6 +323,14 @@ static void OGL_DisposeDrawContext(void)
 	{
 		return;
 	}
+
+#if BF_USE_GL4ES
+	if (gGL4ESInitialized)
+	{
+		close_gl4es();
+		gGL4ESInitialized = false;
+	}
+#endif
 
 	SDL_GL_MakeCurrent(gSDLWindow, NULL);		// make context not current
 	SDL_GL_DestroyContext(gAGLContext);			// nuke context
@@ -364,7 +404,17 @@ OGLStyleDefType *styleDefPtr = &setupDefPtr->styles;
 			/* ENABLE ALPHA CHANNELS */
 			
 	glEnable(GL_ALPHA_TEST);
+#if BF_USE_GL4ES
+	// gl4es emits the alpha test into its generated fragment shaders. Some GLES drivers
+	// flag a spurious error on the first glAlphaFunc, so drain the error queue around it.
+	while (glGetError() != GL_NO_ERROR)
+		;
+	glAlphaFunc(GL_GREATER, 0);		// same effect as NOTEQUAL 0 for non-negative alpha
+	while (glGetError() != GL_NO_ERROR)
+		;
+#else
 	glAlphaFunc(GL_NOTEQUAL, 0);	// draw any pixel who's Alpha != 0
+#endif
 
 
 		/* SET FOG */
@@ -373,7 +423,11 @@ OGLStyleDefType *styleDefPtr = &setupDefPtr->styles;
 
 	if (styleDefPtr->useFog)
 	{
+#if BF_USE_GL4ES
+		glFogf(GL_FOG_MODE, (GLfloat) styleDefPtr->fogMode);
+#else
 		glFogi(GL_FOG_MODE, styleDefPtr->fogMode);
+#endif
 		glFogf(GL_FOG_DENSITY, styleDefPtr->fogDensity);
 		glFogf(GL_FOG_START, styleDefPtr->fogStart);
 		glFogf(GL_FOG_END, styleDefPtr->fogEnd);
@@ -387,8 +441,7 @@ OGLStyleDefType *styleDefPtr = &setupDefPtr->styles;
 
 	if (gDoAnisotropy)
 	{
-		glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &gMaxAnisotropy);
-		OGL_CheckError();
+		OGL_QueryMaxAnisotropy();
 	}
 
 	OGL_CheckError();
@@ -577,6 +630,10 @@ do_anaglyph:
 	}
 
 
+			/* ON-SCREEN TOUCH BUTTONS GO ON TOP OF EVERYTHING */
+
+	DrawTouchControls();
+
 
 		/**************************/
 		/* SEE IF SHOW DEBUG INFO */
@@ -587,10 +644,12 @@ do_anaglyph:
 		if (++gDebugMode > 3)
 			gDebugMode = 0;
 			
+#if !BF_USE_GL4ES											// no polygon modes in OpenGL ES
 		if (gDebugMode == 3)								// see if show wireframe
 			glPolygonMode(GL_FRONT_AND_BACK ,GL_LINE);
 		else
 			glPolygonMode(GL_FRONT_AND_BACK ,GL_FILL);
+#endif
 	}
 
 	if ((GetKeyState(SDL_SCANCODE_LCTRL) || GetKeyState(SDL_SCANCODE_RCTRL)) && GetNewKeyState(SDL_SCANCODE_F11))	// Anisotropy
@@ -598,8 +657,7 @@ do_anaglyph:
 		gDoAnisotropy = !gDoAnisotropy;	
 		if (gDoAnisotropy)
 		{
-			glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &gMaxAnisotropy);
-			OGL_CheckError();
+			OGL_QueryMaxAnisotropy();
 		}
 		else
 			gMaxAnisotropy = 1;
@@ -691,6 +749,20 @@ do_anaglyph:
 		RestoreCamerasFromAnaglyph();
 
 
+			/* UNATTENDED SMOKE RUN (--smoke-test-frames) */
+
+	if (gSmokeTestFrames > 0)
+	{
+		static int smokeFramesPresented = 0;
+
+		OGL_CheckError();							// any GL error this frame fails the run (see DoFatalAlert)
+
+		if (++smokeFramesPresented >= gSmokeTestFrames)
+		{
+			SDL_Log("Smoke test: presented %d frames", smokeFramesPresented);
+			CleanQuit();
+		}
+	}
 }
 
 
@@ -752,6 +824,10 @@ GLuint	textureName;
 	{
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
  		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+#if BF_USE_GL4ES
+		OGL_ConvertTextureForGLES(imageMemory, width, height, &srcFormat, &destFormat, &dataType);
+#endif
 
 		glTexImage2D(GL_TEXTURE_2D,
 					0,										// mipmap level
@@ -1540,3 +1616,123 @@ OGLPoint2D LogicalPointToWindow(OGLPoint2D logicalPoint)
 		fy * logicalPoint.y
 	};
 }
+
+
+#pragma mark -
+
+/****************** QUERY MAX ANISOTROPY ***********************/
+//
+// GL_EXT_texture_filter_anisotropic is common on desktop GL, but optional on
+// OpenGL ES devices. Never let a missing extension trip OGL_CheckError.
+//
+
+static void OGL_QueryMaxAnisotropy(void)
+{
+	gMaxAnisotropy = 1.0f;
+
+#if BF_USE_GL4ES
+	const char* extensions = (const char*) glGetString(GL_EXTENSIONS);
+	if (!extensions || !SDL_strstr(extensions, "GL_EXT_texture_filter_anisotropic"))
+	{
+		while (glGetError() != GL_NO_ERROR)
+			;
+		return;
+	}
+#endif
+
+	GLfloat value = 1.0f;
+	glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &value);
+	if (glGetError() == GL_NO_ERROR && value >= 1.0f)
+		gMaxAnisotropy = value;
+}
+
+#if BF_USE_GL4ES
+
+/****************** CONVERT TEXTURE FOR GLES ***********************/
+//
+// OpenGL ES 2.0 has no BGR(A) source formats, no 1_5_5_5_REV packed pixels, and
+// requires the internal format to match the source format. Rearrange the pixels
+// in place (every caller discards its buffer after uploading it) so gl4es can hand
+// them straight to the driver.
+//
+// Desktop GL drops the source alpha when the requested internal format has none
+// (e.g. the terrain's 1555 supertiles, whose alpha bit is clear, are uploaded as
+// GL_RGB). GLES keeps whatever alpha the source has, so in that case force every
+// pixel opaque: otherwise the alpha test discards it.
+//
+
+static Boolean OGL_InternalFormatHasAlpha(GLint format)
+{
+	switch (format)
+	{
+		case GL_RGB:
+		case GL_RGB5:
+		case GL_RGB8:
+		case GL_LUMINANCE:
+			return false;
+		default:
+			return true;
+	}
+}
+
+static void OGL_ConvertTextureForGLES(void* imageMemory, int width, int height, GLint* srcFormat, GLint* destFormat, GLint* dataType)
+{
+	const size_t numPixels = (size_t) width * (size_t) height;
+	const Boolean opaque = !OGL_InternalFormatHasAlpha(*destFormat);
+
+	if (*dataType == GL_UNSIGNED_SHORT_1_5_5_5_REV)
+	{
+		// Mac ARGB1555 (A in bit 15) -> GLES RGBA5551 (A in bit 0)
+		uint16_t* pixels = (uint16_t*) imageMemory;
+		for (size_t i = 0; i < numPixels; i++)
+		{
+			uint16_t p = pixels[i];
+			uint16_t a = opaque ? 1 : ((p >> 15) & 0x01);
+			uint16_t rgb = p & 0x7FFF;
+			pixels[i] = (uint16_t) ((rgb << 1) | a);
+		}
+
+		*dataType = GL_UNSIGNED_SHORT_5_5_5_1;
+		*srcFormat = GL_RGBA;
+	}
+	else if ((*dataType == GL_UNSIGNED_INT_8_8_8_8_REV || *dataType == GL_UNSIGNED_BYTE)
+			 && (*srcFormat == GL_BGRA || *srcFormat == GL_RGBA))
+	{
+		// On little-endian, BGRA + 8_8_8_8_REV is byte order B,G,R,A (same as BGRA/UNSIGNED_BYTE)
+		const Boolean swapRB = (*srcFormat == GL_BGRA);
+		uint8_t* pixels = (uint8_t*) imageMemory;
+		if (swapRB || opaque)
+		{
+			for (size_t i = 0; i < numPixels; i++)
+			{
+				if (swapRB)
+				{
+					uint8_t b = pixels[i*4 + 0];
+					pixels[i*4 + 0] = pixels[i*4 + 2];
+					pixels[i*4 + 2] = b;
+				}
+				if (opaque)
+					pixels[i*4 + 3] = 0xFF;
+			}
+		}
+
+		*dataType = GL_UNSIGNED_BYTE;
+		*srcFormat = GL_RGBA;
+	}
+	else if (*dataType == GL_UNSIGNED_BYTE && *srcFormat == GL_BGR)
+	{
+		uint8_t* pixels = (uint8_t*) imageMemory;
+		for (size_t i = 0; i < numPixels; i++)
+		{
+			uint8_t b = pixels[i*3 + 0];
+			pixels[i*3 + 0] = pixels[i*3 + 2];
+			pixels[i*3 + 2] = b;
+		}
+
+		*srcFormat = GL_RGB;
+	}
+
+	*destFormat = *srcFormat;			// GLES: internal format must match the source format
+}
+
+#endif // BF_USE_GL4ES

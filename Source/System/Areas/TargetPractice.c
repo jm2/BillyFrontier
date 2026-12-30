@@ -71,6 +71,7 @@ void PlayTargetPractice(void)
 
 			/* PREP STUFF */
 
+	SetTouchControlsContext(kTouchContext_TargetPractice);
 	ReadKeyboard();
 	CalcFramesPerSecond();
 	CalcFramesPerSecond();
@@ -94,7 +95,7 @@ void PlayTargetPractice(void)
 								
 				/* MISC STUFF */
 		
-		if (GetNewKeyState(SDL_SCANCODE_ESCAPE))						// see if paused
+		if (GetNewNeedState(kNeed_UIPause))								// see if paused
 			DoPaused();
 			
 		CalcFramesPerSecond();		
@@ -121,6 +122,7 @@ void PlayTargetPractice(void)
 
 		/* CLEANUP LEVEL */
 
+	SetTouchControlsContext(kTouchContext_Pointer);
 	OGL_FadeOutScene(DrawObjects, NULL);
 	MyFlushEvents();
 	CleanupTargetPractice();

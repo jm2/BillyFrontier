@@ -16,6 +16,7 @@
 /****************************/
 
 static void PlayGame_Arcade(void);
+static void PlaySmokeTestArea(int area);
 
 
 /****************************/
@@ -97,11 +98,54 @@ void InitDefaultPrefs(void)
 	gGamePrefs.fullscreen			= true;
 	gGamePrefs.mouseWheelScrollSpeed= 0;
 	gGamePrefs.invertMouseWheel		= false;
+	gGamePrefs.touchOverlayMode		= kTouchOverlayMode_Auto;
+	gGamePrefs.touchOpacity			= kTouchOpacity_Medium;
+	gGamePrefs.touchScale			= TouchControls_GetDefaultScale();
 }
 
 
 #pragma mark -
 
+
+
+/****************** PLAY SMOKE TEST AREA *********************/
+//
+// --smoke-test-area skips the titles, menus and big board and goes straight into one
+// area so an unattended run renders real gameplay. The frame budget (--smoke-test-frames)
+// normally ends the run mid-area; if the area ends first, quit right away.
+//
+
+static void PlaySmokeTestArea(int area)
+{
+	gGameOver = gWonGame = gLostGame = false;
+	InitPlayerInfo_Game();
+	gCurrentArea = area;
+
+	switch (area)
+	{
+		case	AREA_TOWN_SHOOTOUT:
+		case	AREA_SWAMP_SHOOTOUT:
+				PlayShootout();
+				break;
+
+		case	AREA_TOWN_STAMPEDE:
+		case	AREA_SWAMP_STAMPEDE:
+				PlayStampede();
+				break;
+
+		case	AREA_TARGETPRACTICE1:
+		case	AREA_TARGETPRACTICE2:
+				PlayTargetPractice();
+				break;
+
+		default:								// even areas are the duels
+				PlayDuel(area / 2);
+				break;
+	}
+
+	SDL_Log("Smoke test: area %d ended before the frame budget", area);
+	CleanQuit();
+}
 
 
 /******************** PLAY GAME: ARCADE ************************/
@@ -366,6 +410,9 @@ unsigned long	someLong;
 	LoadSpriteGroup(SPRITE_GROUP_PARTICLES);
 	LoadSpriteGroup(SPRITE_GROUP_SPHEREMAPS);
 	LoadSpriteGroup(SPRITE_GROUP_INFOBAR);
+
+	if (gSmokeTestArea >= 0)
+		PlaySmokeTestArea(gSmokeTestArea);		// unattended run: straight into gameplay
 
 		/* SHOW TITLES */
 

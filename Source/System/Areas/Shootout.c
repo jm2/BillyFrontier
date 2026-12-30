@@ -85,6 +85,7 @@ void PlayShootout(void)
 
 			/* PREP STUFF */
 
+	SetTouchControlsContext(kTouchContext_Shootout);
 	ReadKeyboard();
 	CalcFramesPerSecond();
 	CalcFramesPerSecond();
@@ -143,6 +144,7 @@ void PlayShootout(void)
 
 		/* CLEANUP LEVEL */
 					
+	SetTouchControlsContext(kTouchContext_Pointer);
 	OGL_FadeOutScene(DrawObjects, KeepTerrainAlive);
 	MyFlushEvents();
 	CleanupShootout();
@@ -534,13 +536,29 @@ static void UpdatePlayerRotation(void)
 		scroll = -KEY_ROT_SPEED;
 	}
 
+		/* GAMEPAD POINTER PUSHED AGAINST THE SIDE OF THE SCREEN */
+
+	float padEdgePush = GetPointerEdgePush();
+	if (padEdgePush != 0.0f)
+	{
+		scroll = -padEdgePush * KEY_ROT_SPEED;
+	}
+
 		/* GET WINDOW-SPACE MOUSE COORDS TO CHECK IF PINNED TO EDGE */
+		//
+		// Only a real mouse edge-scrolls: a finger or gamepad pointer resting at
+		// the screen edge must not spin the player (touch has turn buttons).
+		//
 
 	float windowX = 0;
 	float windowY = 0;
 	GetMousePixelCoord(&windowX, &windowY);
 
-	if (windowX <= 1)								// see if off left
+	if (!IsPointerFromMouse())
+	{
+		mouseEdge = 0;
+	}
+	else if (windowX <= 1)							// see if off left
 	{
 		mouseEdge = -1;
 	}

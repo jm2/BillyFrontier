@@ -616,7 +616,7 @@ static void DrawShootoutInfobar(void)
 	if (gShootoutMode != SHOOTOUT_MODE_PLAYERKILLED)
 		Infobar_DrawCrosshairs();
 	
-	if (gShootoutCanProceedToNextStopPoint)
+	if (gShootoutCanProceedToNextStopPoint && !IsTouchOverlayVisible())	// touch overlay shows its own Walk On key there
 	{
 #if __APPLE__
 		int key = INFOBAR_SObjType_CommandKey;

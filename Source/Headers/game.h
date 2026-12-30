@@ -6,7 +6,7 @@
 
 #include <math.h>
 #include <SDL3/SDL.h>
-#include <SDL3/SDL_opengl.h>
+#include "gl_headers.h"
 
 #include "Pomme.h"
 
@@ -113,6 +113,10 @@ extern PlayerInfoType gPlayerInfo;
 extern PrefsType gGamePrefs;
 extern SDL_GLContext gAGLContext;
 extern SDL_Window *gSDLWindow;
+extern int gSmokeTestFrames;			// --smoke-test-frames N: quit after N presented frames (0 = off)
+extern int gSmokeTestArea;				// --smoke-test-area N: skip the menus and play area N (-1 = off)
+extern Boolean gSmokeTestTouch;		// --smoke-test-touch: keep the touch overlay visible
+extern Boolean gSmokeTestFailed;		// set when a smoke run detects a GL error
 extern SInt32 gScrollWheelDelta;
 extern SparkleType gSparkles[MAX_SPARKLES];
 extern SplineDefType **gSplineList;

@@ -85,9 +85,11 @@ void NewScore(Boolean justShowScores)
 	gJustShowScores = justShowScores;
 		
 	gAllowAudioKeys = false;					// dont interfere with name editing
-	SDL_StartTextInput(gSDLWindow);
 
 	gCursorIndex = 0;
+#if !__TVOS__
+	Boolean textInputStarted = false;			// the keyboard comes up once per name entry
+#endif
 
 	if (gLostGame)
 		PlaySong(SONG_LOSE, true);
@@ -140,16 +142,58 @@ void NewScore(Boolean justShowScores)
 		}
 		else
 		{
-			if (GetNewKeyState(SDL_SCANCODE_RETURN) || GetNewKeyState(SDL_SCANCODE_KP_ENTER))
+			char* name = gHighScores[gNewScoreSlot].name;
+
+#if !__TVOS__		// tvOS: the Siri Remote edits the name arcade-style below instead of the system keyboard
+			// Start text input once: dismissing the keyboard (Android Back) stops it, and
+			// restarting it here would bring the keyboard back before a tap can finish.
+			if (!textInputStarted)
+			{
+				textInputStarted = true;
+				SDL_StartTextInput(gSDLWindow);				// brings up the on-screen keyboard on phones & tablets
+			}
+#endif
+
+			if (GetNewKeyState(SDL_SCANCODE_RETURN) || GetNewKeyState(SDL_SCANCODE_KP_ENTER)
+				|| GetNewGamepadButtonState(SDL_GAMEPAD_BUTTON_SOUTH)
+				|| GetNewGamepadButtonState(SDL_GAMEPAD_BUTTON_START))
 			{
 				gExitHighScores = true;
 			}
-			else if (GetNewKeyState(SDL_SCANCODE_LEFT))
+			else if (GetNewClickState(1) && GetLastInputDevice() == kInputDevice_Touch
+					&& !SDL_ScreenKeyboardShown(gSDLWindow))
+			{
+				gExitHighScores = true;										// tap once the keyboard is dismissed: done
+			}
+			else if (GetNewGamepadButtonState(SDL_GAMEPAD_BUTTON_DPAD_UP)
+					|| GetNewGamepadButtonState(SDL_GAMEPAD_BUTTON_DPAD_DOWN))
+			{
+				// Arcade-style: cycle the letter under the cursor
+				int delta = GetNewGamepadButtonState(SDL_GAMEPAD_BUTTON_DPAD_UP) ? 1 : -1;
+				int charsetLen = (int) SDL_strlen(kScoreCharset);
+				int idx = 0;
+				int cursor = GAME_MIN(gCursorIndex, MAX_NAME_LENGTH - 1);
+				const char* found = SDL_strchr(kScoreCharset, name[cursor]);
+				if (found)
+					idx = (int) (found - kScoreCharset);
+				idx = (idx + delta + charsetLen) % charsetLen;
+				name[cursor] = kScoreCharset[idx];
+				gCursorIndex = cursor;
+			}
+			else if (GetNewGamepadButtonState(SDL_GAMEPAD_BUTTON_EAST))
+			{
+				if (gCursorIndex > 0)										// B: rub out the previous letter
+				{
+					gCursorIndex--;
+					name[gCursorIndex] = ' ';
+				}
+			}
+			else if (GetNewKeyState(SDL_SCANCODE_LEFT) || GetNewGamepadButtonState(SDL_GAMEPAD_BUTTON_DPAD_LEFT))
 			{
 				if (gCursorIndex > 0)
 					gCursorIndex--;
 			}
-			else if (GetNewKeyState(SDL_SCANCODE_RIGHT))
+			else if (GetNewKeyState(SDL_SCANCODE_RIGHT) || GetNewGamepadButtonState(SDL_GAMEPAD_BUTTON_DPAD_RIGHT))
 			{
 				if (gCursorIndex < (MAX_NAME_LENGTH - 1))
 					gCursorIndex++;

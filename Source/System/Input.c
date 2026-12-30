@@ -1,8 +1,14 @@
 // SDL INPUT
 // (C) 2022 Iliyas Jorio
-// This file is part of Cro-Mag Rally. https://github.com/jorio/CroMagRally
+// This file is part of Billy Frontier. https://github.com/jorio/BillyFrontier
+//
+// Keyboard, mouse, gamepad and touch input. Touch and gamepad drive a "virtual pointer"
+// that stands in for the mouse wherever the game aims or clicks, so menus, the big board,
+// shootouts and target practice all work without a mouse; context-specific on-screen
+// buttons (see TouchControls.c) cover the rest.
 
 #include "game.h"
+#include "touch_controls.h"
 #include <SDL3/SDL.h>
 
 extern SDL_Window* gSDLWindow;
@@ -17,6 +23,8 @@ InputBinding kDefaultBindings[NUM_CONTROL_NEEDS] =
 	{
 		.mouseButton = SDL_BUTTON_LEFT,
 		.hardKey = {SDL_SCANCODE_SPACE},
+		.hardPad = {{kInputTypeAxisPlus, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER}},
+		.userPad = {{kInputTypeButton, SDL_GAMEPAD_BUTTON_SOUTH}},
 	},
 
 	[kNeed_Reload] =		// unused in final version of the game
@@ -28,6 +36,8 @@ InputBinding kDefaultBindings[NUM_CONTROL_NEEDS] =
 	{
 		.mouseButton = SDL_BUTTON_RIGHT,
 		.userKey = {SDL_SCANCODE_LCTRL, SDL_SCANCODE_RCTRL},
+		.hardPad = {{kInputTypeAxisPlus, SDL_GAMEPAD_AXIS_LEFT_TRIGGER}},
+		.userPad = {{kInputTypeButton, SDL_GAMEPAD_BUTTON_WEST}},			// also Play/Pause on the Siri Remote
 	},
 
 	[kNeed_Continue] =
@@ -39,6 +49,8 @@ InputBinding kDefaultBindings[NUM_CONTROL_NEEDS] =
 #else
 		.userKey = {SDL_SCANCODE_LALT, SDL_SCANCODE_RALT},
 #endif
+		.hardPad = {{kInputTypeButton, SDL_GAMEPAD_BUTTON_NORTH}},
+		.userPad = {{kInputTypeButton, SDL_GAMEPAD_BUTTON_WEST}},			// Siri Remote has no Y button
 	},
 
 	[kNeed_Jump] =
@@ -49,38 +61,48 @@ InputBinding kDefaultBindings[NUM_CONTROL_NEEDS] =
 #else
 		.userKey = {SDL_SCANCODE_LALT, SDL_SCANCODE_RALT},
 #endif
+		.hardPad = {{kInputTypeButton, SDL_GAMEPAD_BUTTON_SOUTH}},
+		.userPad = {{kInputTypeAxisPlus, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER}},
 	},
 
 	[kNeed_Left] =
 	{
 		.hardKey = {SDL_SCANCODE_LEFT},
 		.userKey = {SDL_SCANCODE_A},
+		.hardPad = {{kInputTypeButton, SDL_GAMEPAD_BUTTON_DPAD_LEFT}},
+		.userPad = {{kInputTypeAxisMinus, SDL_GAMEPAD_AXIS_LEFTX}},
 	},
 
 	[kNeed_Right] =
 	{
 		.hardKey = {SDL_SCANCODE_RIGHT},
 		.userKey = {SDL_SCANCODE_D},
+		.hardPad = {{kInputTypeButton, SDL_GAMEPAD_BUTTON_DPAD_RIGHT}},
+		.userPad = {{kInputTypeAxisPlus, SDL_GAMEPAD_AXIS_LEFTX}},
 	},
 
 	[kNeed_UIPause] =
 	{
 		.hardKey = {SDL_SCANCODE_ESCAPE},
+		.userKey = {SDL_SCANCODE_AC_BACK},										// Android back button/gesture
 		.hardPad = {{kInputTypeButton, SDL_GAMEPAD_BUTTON_START}},
+		.userPad = {{kInputTypeButton, SDL_GAMEPAD_BUTTON_EAST}},			// also Menu on the Siri Remote
 	},
 
 	[kNeed_UIBack] =
 	{
 		.hardKey = {SDL_SCANCODE_BACKSPACE},
-		.userKey = {SDL_SCANCODE_ESCAPE},
+		.userKey = {SDL_SCANCODE_ESCAPE, SDL_SCANCODE_AC_BACK},
 		.hardPad = {{kInputTypeButton, SDL_GAMEPAD_BUTTON_BACK}},
+		.userPad = {{kInputTypeButton, SDL_GAMEPAD_BUTTON_EAST}},
 	},
 
 	[kNeed_UIConfirm] =
 	{
 		.hardKey = {SDL_SCANCODE_SPACE},
 		.userKey = {SDL_SCANCODE_RETURN, SDL_SCANCODE_KP_ENTER},
-		.hardPad = {{kInputTypeButton, SDL_GAMEPAD_BUTTON_BACK}},
+		.hardPad = {{kInputTypeButton, SDL_GAMEPAD_BUTTON_SOUTH}},
+		.userPad = {{kInputTypeButton, SDL_GAMEPAD_BUTTON_START}},
 	},
 
 	[kNeed_UIUp] =
@@ -88,6 +110,7 @@ InputBinding kDefaultBindings[NUM_CONTROL_NEEDS] =
 		.hardKey = {SDL_SCANCODE_UP},
 		.userKey = {SDL_SCANCODE_W},
 		.hardPad = {{kInputTypeButton, SDL_GAMEPAD_BUTTON_DPAD_UP}},
+		.userPad = {{kInputTypeAxisMinus, SDL_GAMEPAD_AXIS_LEFTY}},		// stick/Siri Remote swipes in the duel
 	},
 
 	[kNeed_UIDown] =
@@ -95,6 +118,7 @@ InputBinding kDefaultBindings[NUM_CONTROL_NEEDS] =
 		.hardKey = {SDL_SCANCODE_DOWN},
 		.userKey = {SDL_SCANCODE_S},
 		.hardPad = {{kInputTypeButton, SDL_GAMEPAD_BUTTON_DPAD_DOWN}},
+		.userPad = {{kInputTypeAxisPlus, SDL_GAMEPAD_AXIS_LEFTY}},
 	},
 
 	[kNeed_UILeft] =
@@ -102,6 +126,7 @@ InputBinding kDefaultBindings[NUM_CONTROL_NEEDS] =
 		.hardKey = {SDL_SCANCODE_LEFT},
 		.userKey = {SDL_SCANCODE_A},
 		.hardPad = {{kInputTypeButton, SDL_GAMEPAD_BUTTON_DPAD_LEFT}},
+		.userPad = {{kInputTypeButton, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER}, {kInputTypeAxisMinus, SDL_GAMEPAD_AXIS_LEFTX}},
 	},
 
 	[kNeed_UIRight] =
@@ -109,6 +134,7 @@ InputBinding kDefaultBindings[NUM_CONTROL_NEEDS] =
 		.hardKey = {SDL_SCANCODE_RIGHT},
 		.userKey = {SDL_SCANCODE_D},
 		.hardPad = {{kInputTypeButton, SDL_GAMEPAD_BUTTON_DPAD_RIGHT}},
+		.userPad = {{kInputTypeButton, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER}, {kInputTypeAxisPlus, SDL_GAMEPAD_AXIS_LEFTX}},
 	},
 
 };
@@ -131,7 +157,14 @@ enum
 #define kJoystickDeadZoneFrac			(kJoystickDeadZone / 32767.0f)
 #define kJoystickDeadZoneFracSquared	(kJoystickDeadZoneFrac * kJoystickDeadZoneFrac)
 
+#define kPointerStickDeadZone			0.18f		// radial dead zone for the stick-driven pointer
+#define kPointerStickMaxSpeed			620.0f		// logical px/sec at full deflection
+#define kPointerStickMinSpeed			40.0f
+#define kTouchGhostFrames				8			// frames a finger may be missing from SDL's list before we drop it
+
 #define gNumLocalPlayers				1
+
+#define MAX_SNAP_TARGETS				24
 
 /**********************/
 /*     PROTOTYPES     */
@@ -147,6 +180,13 @@ typedef struct Gamepad
 	KeyState			needStates[NUM_CONTROL_NEEDS];
 } Gamepad;
 
+typedef enum
+{
+	kPointerSource_Mouse = 0,
+	kPointerSource_Touch,
+	kPointerSource_Gamepad,			// also keyboard/D-pad menu navigation
+} PointerSource;
+
 float				gMouseDeltaX = 0;
 float				gMouseDeltaY = 0;
 float				gMouseDPIScaleX = 1;
@@ -161,14 +201,42 @@ Gamepad				gGamepads[MAX_LOCAL_PLAYERS];
 static KeyState		gKeyboardStates[SDL_SCANCODE_COUNT];
 static KeyState		gMouseButtonStates[NUM_SUPPORTED_MOUSE_BUTTONS];
 static KeyState		gNeedStates[NUM_CONTROL_NEEDS];
+static KeyState		gPadButtonStates[SDL_GAMEPAD_BUTTON_COUNT];		// first open gamepad, for text entry
 
 Boolean				gMouseMotionNow = false;
 char				gTextInput[64];
 
+		/* VIRTUAL POINTER (TOUCH & GAMEPAD) */
+
+static PointerSource	gPointerSource = kPointerSource_Mouse;
+static float			gMouseReclaimMotion = 0.0f;		// mouse travel since touch/gamepad last moved the pointer
+static OGLPoint2D		gVirtualPointer = {320, 240};		// logical coords
+static bool				gVirtualLeftButton = false;
+static float			gGamepadEdgePush = 0;
+static int				gLastInputDevice = kInputDevice_KeyboardMouse;
+
+static OGLPoint2D		gSnapTargets[MAX_SNAP_TARGETS];
+static int				gNumSnapTargets = 0;
+
+		/* TOUCH OVERLAY */
+
+static TouchControllerState	gTouchState;
+static TouchLayout			gTouchLayout;
+static TouchConfig			gTouchConfig;
+static TouchContext			gTouchContext = kTouchContext_Pointer;
+
+		/* APP LIFECYCLE (written from SDL's event-watch thread on Android) */
+
+static SDL_AtomicInt		gAppInBackground;
+static SDL_AtomicInt		gBackgroundPauseRequested;
+static SDL_AtomicInt		gTouchResetRequested;
+
 static void OnJoystickRemoved(SDL_JoystickID which);
 static SDL_Gamepad* TryOpenGamepadFromJoystick(SDL_JoystickID joystickID);
-static SDL_Gamepad* TryOpenAnyGamepad(bool showMessage);
+static SDL_Gamepad* TryOpenAnyUnusedGamepad(bool showMessage);
 static int GetGamepadSlotFromSDLJoystickID(SDL_JoystickID joystickID);
+static void HandleSDLEvent(const SDL_Event* event, int* wheelX, int* wheelY);
+static void UpdateGamepadButtonStates(void);
 
 static inline const InputBinding* GetBinding(int need)
 {
@@ -177,10 +245,88 @@ static inline const InputBinding* GetBinding(int need)
 
 #pragma mark -
 
+/************************* APP LIFECYCLE *********************************/
+
+static bool IsGameplayTouchContext(TouchContext context)
+{
+	return context != kTouchContext_Pointer;
+}
+
+static bool SDLCALL HandleAppLifecycleEvent(void* userdata, SDL_Event* event)
+{
+	(void) userdata;
+
+	switch (event->type)
+	{
+		case SDL_EVENT_WILL_ENTER_BACKGROUND:
+		case SDL_EVENT_DID_ENTER_BACKGROUND:
+			// Stop issuing GL commands right away (iOS kills apps that render in the
+			// background), drop any fingers the OS will never lift for us, and pause
+			// a level in progress so the player doesn't come back mid-gunfight.
+			SDL_SetAtomicInt(&gAppInBackground, 1);
+			SDL_SetAtomicInt(&gTouchResetRequested, 1);
+			SDL_SetAtomicInt(&gBackgroundPauseRequested, 1);
+			break;
+
+		case SDL_EVENT_DID_ENTER_FOREGROUND:
+			SDL_SetAtomicInt(&gAppInBackground, 0);
+			break;
+
+		default:
+			break;
+	}
+
+	return true;
+}
+
+static void WaitWhileInBackground(void)
+{
+	if (!SDL_GetAtomicInt(&gAppInBackground))
+		return;
+
+	SDL_Log("App in background: pausing render loop");
+
+	while (SDL_GetAtomicInt(&gAppInBackground))
+	{
+		SDL_Event event;
+		int wheelX = 0, wheelY = 0;
+		if (SDL_WaitEventTimeout(&event, 200))
+		{
+			HandleSDLEvent(&event, &wheelX, &wheelY);
+		}
+	}
+
+	SDL_Log("App back in foreground");
+
+	InvalidateAllInputs();				// don't act on anything held across the suspension
+}
+
+#pragma mark -
+
 /************************* INIT INPUT *********************************/
 
 void InitInput(void)
 {
+	SDL_memset(gGamepads, 0, sizeof(gGamepads));
+	gUserPrefersGamepad = false;
+	gGamepadPlayerMappingLocked = false;
+	gPointerSource = kPointerSource_Mouse;
+	gVirtualLeftButton = false;
+	gNumSnapTargets = 0;
+	gTouchContext = kTouchContext_Pointer;
+	TouchControls_Reset(&gTouchState);
+	SDL_memset(gPadButtonStates, 0, sizeof(gPadButtonStates));
+	SDL_SetAtomicInt(&gAppInBackground, 0);
+	SDL_SetAtomicInt(&gBackgroundPauseRequested, 0);
+	SDL_SetAtomicInt(&gTouchResetRequested, 0);
+
+	// Remove-then-add is idempotent and survives an SDL_Quit/SDL_Init cycle
+	// (Android may reuse the process and re-run main).
+	SDL_RemoveEventWatch(HandleAppLifecycleEvent, NULL);
+	if (!SDL_AddEventWatch(HandleAppLifecycleEvent, NULL))
+		SDL_Log("SDL_AddEventWatch failed: %s", SDL_GetError());
+
+	InvalidateAllInputs();
 }
 
 /**************** READ KEYBOARD *************/
@@ -194,6 +340,9 @@ void ReadKeyboard(void)
 
 OGLPoint2D GetLogicalMouseCoord(void)
 {
+	if (gPointerSource != kPointerSource_Mouse)
+		return gVirtualPointer;
+
 	float windowX = 0;
 	float windowY = 0;
 	GetMousePixelCoord(&windowX, &windowY);
@@ -208,6 +357,14 @@ OGLPoint2D GetLogicalMouseCoord(void)
 
 void GetMousePixelCoord(float *x, float *y)
 {
+	if (gPointerSource != kPointerSource_Mouse)
+	{
+		OGLPoint2D px = LogicalPointToWindow(gVirtualPointer);
+		*x = px.x;
+		*y = px.y;
+		return;
+	}
+
 	float windowX = 0;
 	float windowY = 0;
 	SDL_GetMouseState(&windowX, &windowY);
@@ -215,6 +372,378 @@ void GetMousePixelCoord(float *x, float *y)
 	*x = windowX * gMouseDPIScaleX;
 	*y = windowY * gMouseDPIScaleY;
 }
+
+Boolean IsPointerFromMouse(void)
+{
+	return gPointerSource == kPointerSource_Mouse;
+}
+
+Boolean IsPointerFocused(void)
+{
+	if (gPointerSource != kPointerSource_Mouse)
+		return true;
+	return 0 != (SDL_GetWindowFlags(gSDLWindow) & SDL_WINDOW_MOUSE_FOCUS);
+}
+
+float GetPointerEdgePush(void)
+{
+	return gGamepadEdgePush;
+}
+
+int GetLastInputDevice(void)
+{
+	return gLastInputDevice;
+}
+
+/***************** POINTER SNAP TARGETS *****************/
+//
+// Screens whose buttons are only reachable by pointing (main menu, big board) register the
+// logical centers of their hotspots so the D-pad, arrow keys and Siri Remote can hop between them.
+//
+
+void SetPointerSnapTargets(const OGLPoint2D* targets, int numTargets)
+{
+	if (!targets || numTargets < 0)
+		numTargets = 0;
+	if (numTargets > MAX_SNAP_TARGETS)
+		numTargets = MAX_SNAP_TARGETS;
+
+	gNumSnapTargets = numTargets;
+	for (int i = 0; i < numTargets; i++)
+		gSnapTargets[i] = targets[i];
+}
+
+static float LogicalLeftEdge(void)
+{
+	return -0.5f * (g2DLogicalWidth - 640.0f);
+}
+
+static void SetVirtualPointer(OGLPoint2D pt, PointerSource source)
+{
+	float left = LogicalLeftEdge();
+	pt.x = GAME_CLAMP(pt.x, left, left + g2DLogicalWidth - 1.0f);
+	pt.y = GAME_CLAMP(pt.y, 0.0f, g2DLogicalHeight - 1.0f);
+
+	OGLPoint2D oldPt = GetLogicalMouseCoord();		// where the game believes the pointer was
+
+	gPointerSource = source;
+	gVirtualPointer = pt;
+	gMouseReclaimMotion = 0.0f;
+
+	// Report the jump as mouse motion so hover-driven screens (pause menu) notice it.
+	float dx = (pt.x - oldPt.x) * (gGameWindowWidth / g2DLogicalWidth);
+	float dy = (pt.y - oldPt.y) * (gGameWindowHeight / g2DLogicalHeight);
+	if (dx == 0.0f && dy == 0.0f)
+		dy = 0.001f;
+	gMouseDeltaX += dx;
+	gMouseDeltaY += dy;
+	gMouseMotionNow = true;
+}
+
+static void UpdateSnapNavigation(void)
+{
+	if (gNumSnapTargets <= 0 || gTouchContext != kTouchContext_Pointer)
+		return;
+
+	float dirX = 0, dirY = 0;
+	if (GetNewNeedState(kNeed_UIUp))			dirY = -1;
+	else if (GetNewNeedState(kNeed_UIDown))		dirY = 1;
+	else if (GetNewNeedState(kNeed_UILeft))		dirX = -1;
+	else if (GetNewNeedState(kNeed_UIRight))	dirX = 1;
+	else
+		return;
+
+	OGLPoint2D from = GetLogicalMouseCoord();
+
+	int best = -1;
+	float bestScore = 1e30f;
+	for (int i = 0; i < gNumSnapTargets; i++)
+	{
+		float vx = gSnapTargets[i].x - from.x;
+		float vy = gSnapTargets[i].y - from.y;
+		float along = vx * dirX + vy * dirY;
+		float perp = fabsf(vx * dirY - vy * dirX);
+		if (along < 4.0f)
+			continue;
+		float score = along + 2.5f * perp;
+		if (score < bestScore)
+		{
+			bestScore = score;
+			best = i;
+		}
+	}
+
+	if (best < 0 && dirY != 0)			// wrap around vertical lists
+	{
+		float bestAlong = 0;
+		for (int i = 0; i < gNumSnapTargets; i++)
+		{
+			float along = -(gSnapTargets[i].y - from.y) * dirY;
+			if (along > bestAlong)
+			{
+				bestAlong = along;
+				best = i;
+			}
+		}
+	}
+
+	if (best >= 0)
+		SetVirtualPointer(gSnapTargets[best], kPointerSource_Gamepad);
+}
+
+#pragma mark - Touch
+
+TouchContext SetTouchControlsContext(TouchContext context)
+{
+	TouchContext prev = gTouchContext;
+	gTouchContext = context;
+	return prev;
+}
+
+TouchContext GetTouchControlsContext(void)
+{
+	return gTouchContext;
+}
+
+Boolean IsTouchOverlayVisible(void)
+{
+	return gTouchState.visible
+		&& TouchControls_ContextHasButtons(gTouchContext)
+		&& gTouchConfig.overlayMode != kTouchOverlayMode_Off;
+}
+
+const TouchLayout* GetTouchLayout(void)
+{
+	return &gTouchLayout;
+}
+
+const TouchControllerState* GetTouchState(void)
+{
+	return &gTouchState;
+}
+
+const TouchConfig* GetTouchConfig(void)
+{
+	return &gTouchConfig;
+}
+
+Boolean ConsumeTouchTap(void)
+{
+	return TouchControls_ConsumeFreshTap(&gTouchState);
+}
+
+static void RefreshTouchLayout(void)
+{
+	gTouchConfig.overlayMode	= gGamePrefs.touchOverlayMode;
+	gTouchConfig.opacity		= gGamePrefs.touchOpacity;
+	gTouchConfig.scale			= gGamePrefs.touchScale;
+
+	TouchSafeInsets insets = {0, 0, 0, 0};
+	int windowW = 0, windowH = 0;
+	SDL_Rect safe;
+	if (SDL_GetWindowSize(gSDLWindow, &windowW, &windowH)
+		&& windowW > 0 && windowH > 0
+		&& SDL_GetWindowSafeArea(gSDLWindow, &safe))
+	{
+		insets.left		= (float) safe.x / (float) windowW;
+		insets.top		= (float) safe.y / (float) windowH;
+		insets.right	= (float) (windowW - (safe.x + safe.w)) / (float) windowW;
+		insets.bottom	= (float) (windowH - (safe.y + safe.h)) / (float) windowH;
+	}
+
+	TouchLayoutFlags flags =
+	{
+		.canTurn		= gShootoutMode == SHOOTOUT_MODE_BATTLE,
+		.canContinue	= gShootoutCanProceedToNextStopPoint,
+	};
+
+	TouchControls_ComputeLayout(g2DLogicalWidth, g2DLogicalHeight, &insets,
+								gTouchContext, &flags, &gTouchConfig, &gTouchLayout);
+}
+
+static void PruneGhostFingers(void)
+{
+	TouchLiveFinger live[TOUCH_MAX_FINGERS];
+	int numLive = 0;
+
+	int numDevices = 0;
+	SDL_TouchID* devices = SDL_GetTouchDevices(&numDevices);
+	if (devices)
+	{
+		for (int d = 0; d < numDevices && numLive < TOUCH_MAX_FINGERS; d++)
+		{
+			int numFingers = 0;
+			SDL_Finger** fingers = SDL_GetTouchFingers(devices[d], &numFingers);
+			if (!fingers)
+				continue;
+			for (int f = 0; f < numFingers && numLive < TOUCH_MAX_FINGERS; f++)
+			{
+				live[numLive].touchId = devices[d];
+				live[numLive].fingerId = fingers[f]->id;
+				numLive++;
+			}
+			SDL_free(fingers);
+		}
+		SDL_free(devices);
+	}
+
+	TouchControls_PruneMissingFingers(&gTouchState, live, numLive, kTouchGhostFrames);
+}
+
+static void UpdateTouchControls(void)
+{
+	if (SDL_GetAtomicInt(&gTouchResetRequested))
+	{
+		SDL_SetAtomicInt(&gTouchResetRequested, 0);
+		TouchControls_ClearFingers(&gTouchState);
+	}
+
+	PruneGhostFingers();
+
+	if (gSmokeTestTouch)						// unattended smoke run: draw the overlay without a finger
+		gTouchState.visible = true;
+
+	TouchControls_Evaluate(&gTouchState, &gTouchConfig, &gTouchLayout);
+
+	const TouchOutputState* out = &gTouchState.output;
+
+	if (gTouchLayout.pointerEnabled && (out->pointerActive || out->pointerMoved))
+	{
+		SetVirtualPointer((OGLPoint2D) { out->pointerX, out->pointerY }, kPointerSource_Touch);
+		gLastInputDevice = kInputDevice_Touch;
+	}
+
+	gVirtualLeftButton = (gPointerSource == kPointerSource_Touch) && out->pointerActive;
+}
+
+static bool GetTouchNeed(int need)
+{
+	const TouchOutputState* out = &gTouchState.output;
+
+	switch (need)
+	{
+		case kNeed_UIPause:		return out->pause;
+		case kNeed_Duck:		return out->duck;
+		case kNeed_Continue:	return out->cont;
+		case kNeed_Left:		return out->moveLeft;
+		case kNeed_Right:		return out->moveRight;
+		case kNeed_Jump:		return out->jump;
+		case kNeed_UIUp:		return out->arrowUp;
+		case kNeed_UIDown:		return out->arrowDown;
+		case kNeed_UILeft:		return out->arrowLeft || out->turnLeft;
+		case kNeed_UIRight:		return out->arrowRight || out->turnRight;
+		default:				return false;
+	}
+}
+
+#pragma mark - Gamepad pointer
+
+static SDL_Gamepad* GetFirstOpenGamepad(void)
+{
+	for (int i = 0; i < MAX_LOCAL_PLAYERS; i++)
+	{
+		if (gGamepads[i].open)
+			return gGamepads[i].sdlGamepad;
+	}
+	return NULL;
+}
+
+static void ReadStick(SDL_Gamepad* pad, SDL_GamepadAxis axisX, SDL_GamepadAxis axisY, float* x, float* y)
+{
+	*x = SDL_GetGamepadAxis(pad, axisX) / 32767.0f;
+	*y = SDL_GetGamepadAxis(pad, axisY) / 32767.0f;
+}
+
+static void UpdateGamepadPointer(void)
+{
+	gGamepadEdgePush = 0;
+
+	if (!TouchControls_ContextUsesPointer(gTouchContext))
+		return;
+
+	SDL_Gamepad* pad = GetFirstOpenGamepad();
+	if (!pad)
+		return;
+
+			/* EITHER STICK MOVES THE POINTER */
+
+	float lx, ly, rx, ry;
+	ReadStick(pad, SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY, &lx, &ly);
+	ReadStick(pad, SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY, &rx, &ry);
+
+	float x = lx, y = ly;
+	if (rx * rx + ry * ry > lx * lx + ly * ly)
+	{
+		x = rx;
+		y = ry;
+	}
+
+	float mag = sqrtf(x * x + y * y);
+	if (mag > kPointerStickDeadZone)
+	{
+		float m = (GAME_MIN(mag, 1.0f) - kPointerStickDeadZone) / (1.0f - kPointerStickDeadZone);
+		float speed = kPointerStickMinSpeed + (kPointerStickMaxSpeed - kPointerStickMinSpeed) * m * m;
+		float step = speed * GAME_MIN(gFramesPerSecondFrac, 0.1f);
+
+		OGLPoint2D pt = GetLogicalMouseCoord();
+		pt.x += x / mag * step;
+		pt.y += y / mag * step;
+		SetVirtualPointer(pt, kPointerSource_Gamepad);
+		gLastInputDevice = kInputDevice_Gamepad;
+		TouchControls_HandleOtherDeviceInput(&gTouchState);
+
+				/* PUSHING AGAINST THE SIDE OF THE SCREEN TURNS IN THE SHOOTOUT */
+
+		float left = LogicalLeftEdge();
+		float right = left + g2DLogicalWidth - 1.0f;
+		if (gVirtualPointer.x <= left + 0.5f && x < -0.5f)
+			gGamepadEdgePush = x;
+		else if (gVirtualPointer.x >= right - 0.5f && x > 0.5f)
+			gGamepadEdgePush = x;
+	}
+
+			/* A BUTTON CLICKS WHERE THE POINTER IS */
+
+	if (gPointerSource == kPointerSource_Gamepad && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH))
+	{
+		gVirtualLeftButton = true;
+	}
+}
+
+static bool IsRawConfirmDown(void)
+{
+	const InputBinding* kb = GetBinding(kNeed_UIConfirm);
+
+	for (int j = 0; j < MAX_BINDINGS_PER_NEED; j++)
+	{
+		int16_t scancode = kb->key[j];
+		if (scancode && scancode < SDL_SCANCODE_COUNT && (gKeyboardStates[scancode] & KEYSTATE_ACTIVE_BIT))
+			return true;
+	}
+
+	SDL_Gamepad* pad = GetFirstOpenGamepad();
+	if (pad)
+	{
+		for (int j = 0; j < MAX_BINDINGS_PER_NEED; j++)
+		{
+			const PadBinding* pb = &kb->pad[j];
+			if (pb->type == kInputTypeButton && SDL_GetGamepadButton(pad, pb->id))
+				return true;
+		}
+	}
+
+	return false;
+}
+
+static void UpdateVirtualClick(void)
+{
+	// On screens you shoot your way through (main menu, big board), Enter/Space/A
+	// fire at the pointer wherever the D-pad or arrow keys parked it.
+	if (gNumSnapTargets > 0 && gTouchContext == kTouchContext_Pointer && IsRawConfirmDown())
+		gVirtualLeftButton = true;
+}
+
+#pragma mark -
 
 /**********************/
 
@@ -239,6 +768,13 @@ static inline void UpdateKeyState(KeyState* state, bool downNow)
 	}
 }
 
+static void UpdateGamepadButtonStates(void)
+{
+	SDL_Gamepad* pad = GetFirstOpenGamepad();
+	for (int i = 0; i < SDL_GAMEPAD_BUTTON_COUNT; i++)
+		UpdateKeyState(&gPadButtonStates[i], pad && SDL_GetGamepadButton(pad, (SDL_GamepadButton) i));
+}
+
 void InvalidateNeedState(int need)
 {
 	gNeedStates[need] = KEYSTATE_IGNOREHELD;
@@ -256,6 +792,11 @@ void InvalidateAllInputs(void)
 	{
 		SDL_memset(gGamepads[i].needStates, KEYSTATE_IGNOREHELD, NUM_CONTROL_NEEDS);
 	}
+
+	SDL_memset(gPadButtonStates, KEYSTATE_IGNOREHELD, SDL_GAMEPAD_BUTTON_COUNT);
+
+	TouchControls_ClearFingers(&gTouchState);
+	gVirtualLeftButton = false;
 }
 
 static void UpdateRawKeyboardStates(void)
@@ -293,6 +834,10 @@ static void UpdateMouseButtonStates(int mouseWheelDelta)
 	for (int i = 1; i < NUM_SUPPORTED_MOUSE_BUTTONS_PURESDL; i++)	// SDL buttons start at 1!
 	{
 		bool buttonBit = 0 != (mouseButtons & SDL_BUTTON_MASK(i));
+
+		if (i == SDL_BUTTON_LEFT)
+			buttonBit |= gVirtualLeftButton;					// touch pointer / gamepad A
+
 		UpdateKeyState(&gMouseButtonStates[i], buttonBit);
 	}
 
@@ -303,6 +848,13 @@ static void UpdateMouseButtonStates(int mouseWheelDelta)
 
 static void UpdateInputNeeds(void)
 {
+	bool backgroundPause = false;
+	if (SDL_GetAtomicInt(&gBackgroundPauseRequested) && !SDL_GetAtomicInt(&gAppInBackground))
+	{
+		SDL_SetAtomicInt(&gBackgroundPauseRequested, 0);
+		backgroundPause = IsGameplayTouchContext(gTouchContext);
+	}
+
 	for (int i = 0; i < NUM_CONTROL_NEEDS; i++)
 	{
 		const InputBinding* kb = GetBinding(i);
@@ -320,8 +872,22 @@ static void UpdateInputNeeds(void)
 
 		downNow |= gMouseButtonStates[kb->mouseButton] & KEYSTATE_ACTIVE_BIT;
 
+		downNow |= GetTouchNeed(i);
+
+		if (i == kNeed_UIPause && backgroundPause)
+		{
+			gNeedStates[i] = KEYSTATE_PRESSED;					// auto-pause after returning to the app
+			continue;
+		}
+
 		UpdateKeyState(&gNeedStates[i], downNow);
 	}
+}
+
+static bool IsPointerStickAxis(int axis)
+{
+	return axis == SDL_GAMEPAD_AXIS_LEFTX || axis == SDL_GAMEPAD_AXIS_LEFTY
+		|| axis == SDL_GAMEPAD_AXIS_RIGHTX || axis == SDL_GAMEPAD_AXIS_RIGHTY;
 }
 
 static void UpdateGamepadSpecificInputNeeds(int gamepadNum)
@@ -332,6 +898,10 @@ static void UpdateGamepadSpecificInputNeeds(int gamepadNum)
 	}
 
 	SDL_Gamepad* sdlGamepad = gGamepads[gamepadNum].sdlGamepad;
+
+	// While the sticks steer the pointer, they must not also turn the gunslinger or
+	// navigate menus behind the player's back.
+	bool sticksDrivePointer = TouchControls_ContextUsesPointer(gTouchContext);
 
 	for (int needNum = 0; needNum < NUM_CONTROL_NEEDS; needNum++)
 	{
@@ -354,10 +924,14 @@ static void UpdateGamepadSpecificInputNeeds(int gamepadNum)
 					break;
 
 				case kInputTypeAxisPlus:
+					if (sticksDrivePointer && IsPointerStickAxis(pb->id))
+						break;
 					downNow |= SDL_GetGamepadAxis(sdlGamepad, pb->id) > deadZone;
 					break;
 
 				case kInputTypeAxisMinus:
+					if (sticksDrivePointer && IsPointerStickAxis(pb->id))
+						break;
 					downNow |= SDL_GetGamepadAxis(sdlGamepad, pb->id) < -deadZone;
 					break;
 
@@ -376,6 +950,137 @@ static void UpdateGamepadSpecificInputNeeds(int gamepadNum)
 /* PUBLIC FUNCTIONS   */
 /**********************/
 
+static void NoteNonTouchInput(int device)
+{
+	gLastInputDevice = device;
+	TouchControls_HandleOtherDeviceInput(&gTouchState);
+}
+
+static void HandleSDLEvent(const SDL_Event* event, int* wheelX, int* wheelY)
+{
+	switch (event->type)
+	{
+		case SDL_EVENT_QUIT:
+			CleanQuit();			// throws Pomme::QuitRequest
+			return;
+
+		case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+			CleanQuit();	// throws Pomme::QuitRequest
+			return;
+
+		case SDL_EVENT_WINDOW_RESIZED:
+			// QD3D_OnWindowResized(event.window.data1, event.window.data2);
+			break;
+
+		case SDL_EVENT_TEXT_INPUT:
+			SDL_snprintf(gTextInput, sizeof(gTextInput), "%s", event->text.text);
+			break;
+
+		case SDL_EVENT_MOUSE_MOTION:
+			if (event->motion.which == SDL_TOUCH_MOUSEID || event->motion.which == SDL_PEN_MOUSEID)
+				break;											// synthesized; fingers are handled below
+			gMouseMotionNow = true;
+			gMouseDeltaX += event->motion.xrel * gMouseDPIScaleX;
+			gMouseDeltaY += event->motion.yrel * gMouseDPIScaleY;
+			if (gPointerSource != kPointerSource_Mouse)
+			{
+				// Add up the travel so a slow mouse (one-pixel events) also takes the pointer back
+				gMouseReclaimMotion += fabsf(event->motion.xrel) + fabsf(event->motion.yrel);
+				if (gMouseReclaimMotion >= 2.0f)
+				{
+					gPointerSource = kPointerSource_Mouse;		// real mouse takes the pointer back
+					gVirtualLeftButton = false;
+					gMouseReclaimMotion = 0.0f;
+				}
+			}
+			if (gPointerSource == kPointerSource_Mouse)
+				gLastInputDevice = kInputDevice_KeyboardMouse;
+			TouchControls_HandleMouseMotion(&gTouchState, event->motion.xrel, event->motion.yrel);
+			break;
+
+		case SDL_EVENT_MOUSE_BUTTON_DOWN:
+			if (event->button.which == SDL_TOUCH_MOUSEID || event->button.which == SDL_PEN_MOUSEID)
+				break;
+			gPointerSource = kPointerSource_Mouse;
+			gVirtualLeftButton = false;
+			NoteNonTouchInput(kInputDevice_KeyboardMouse);
+			break;
+
+		case SDL_EVENT_MOUSE_WHEEL:
+			if (event->wheel.which == SDL_TOUCH_MOUSEID)
+				break;
+			*wheelX += event->wheel.x;
+			*wheelY += event->wheel.y;
+			NoteNonTouchInput(kInputDevice_KeyboardMouse);
+			break;
+
+		case SDL_EVENT_FINGER_DOWN:
+		{
+			SDL_TouchID touchID = event->tfinger.touchID;
+			if (TouchControls_HandleFingerDown(&gTouchState, &gTouchConfig, &gTouchLayout,
+												touchID, SDL_GetTouchDeviceType(touchID), SDL_GetTouchDeviceName(touchID),
+												event->tfinger.fingerID, event->tfinger.x, event->tfinger.y))
+			{
+				gLastInputDevice = kInputDevice_Touch;
+				gUserPrefersGamepad = false;
+			}
+			break;
+		}
+
+		case SDL_EVENT_FINGER_MOTION:
+		{
+			SDL_TouchID touchID = event->tfinger.touchID;
+			TouchControls_HandleFingerMotion(&gTouchState, &gTouchLayout,
+											 touchID, SDL_GetTouchDeviceType(touchID), SDL_GetTouchDeviceName(touchID),
+											 event->tfinger.fingerID, event->tfinger.x, event->tfinger.y);
+			break;
+		}
+
+		case SDL_EVENT_FINGER_UP:
+		case SDL_EVENT_FINGER_CANCELED:
+			TouchControls_HandleFingerUp(&gTouchState, event->tfinger.touchID, event->tfinger.fingerID);
+			break;
+
+		case SDL_EVENT_GAMEPAD_ADDED:
+			TryOpenGamepadFromJoystick(event->gdevice.which);
+			break;
+
+		case SDL_EVENT_GAMEPAD_REMOVED:
+			OnJoystickRemoved(event->gdevice.which);
+			break;
+
+		case SDL_EVENT_GAMEPAD_REMAPPED:
+			SDL_Log("Gamepad device remapped! %d", event->gdevice.which);
+			break;
+
+		case SDL_EVENT_KEY_DOWN:
+			gUserPrefersGamepad = false;
+			if (event->key.scancode != SDL_SCANCODE_AC_BACK			// Android back gesture isn't a keyboard
+				&& !SDL_TextInputActive(gSDLWindow))					// soft keyboard typing
+			{
+				NoteNonTouchInput(kInputDevice_KeyboardMouse);
+			}
+			break;
+
+		case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+			gUserPrefersGamepad = true;
+			NoteNonTouchInput(kInputDevice_Gamepad);
+			break;
+
+		case SDL_EVENT_GAMEPAD_BUTTON_UP:
+			gUserPrefersGamepad = true;
+			break;
+
+		case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+			if (SDL_abs(event->gaxis.value) > kJoystickDeadZone_UI)
+			{
+				gUserPrefersGamepad = true;
+				NoteNonTouchInput(kInputDevice_Gamepad);
+			}
+			break;
+	}
+}
+
 void DoSDLMaintenance(void)
 {
 	gTextInput[0] = '\0';
@@ -391,9 +1096,15 @@ void DoSDLMaintenance(void)
 		int windowW = 1;
 		int windowH = 1;
 		SDL_GetWindowSize(gSDLWindow, &windowW, &windowH);  // NOT in pixels
+		if (windowW < 1) windowW = 1;
+		if (windowH < 1) windowH = 1;
 		gMouseDPIScaleX = (float) gGameWindowWidth / (float) windowW;		// gGameWindowWidth is in actual pixels
 		gMouseDPIScaleY = (float) gGameWindowHeight / (float) windowH;		// gGameWindowHeight is in actual pixels
 	}
+
+	// Fingers are hit-tested against the layout of the screen they were placed on
+	RefreshTouchLayout();
+	TouchControls_SyncContext(&gTouchState, &gTouchConfig, &gTouchLayout);	// before this frame's fingers arrive
 
 			/**********************/
 			/* DO SDL MAINTENANCE */
@@ -403,57 +1114,11 @@ void DoSDLMaintenance(void)
 	SDL_Event event;
 	while (SDL_PollEvent(&event))
 	{
-		switch (event.type)
-		{
-			case SDL_EVENT_QUIT:
-				CleanQuit();			// throws Pomme::QuitRequest
-				return;
-
-			case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-				CleanQuit();	// throws Pomme::QuitRequest
-				return;
-
-			case SDL_EVENT_WINDOW_RESIZED:
-				// QD3D_OnWindowResized(event.window.data1, event.window.data2);
-				break;
-
-			case SDL_EVENT_TEXT_INPUT:
-				SDL_snprintf(gTextInput, sizeof(gTextInput), "%s", event.text.text);
-				break;
-
-			case SDL_EVENT_MOUSE_MOTION:
-				gMouseMotionNow = true;
-				gMouseDeltaX += event.motion.xrel * gMouseDPIScaleX;
-				gMouseDeltaY += event.motion.yrel * gMouseDPIScaleY;
-				break;
-
-			case SDL_EVENT_MOUSE_WHEEL:
-				mouseWheelDeltaX += event.wheel.x;
-				mouseWheelDeltaY += event.wheel.y;
-				break;
-
-			case SDL_EVENT_GAMEPAD_ADDED:
-				TryOpenGamepadFromJoystick(event.gdevice.which);
-				break;
-
-			case SDL_EVENT_GAMEPAD_REMOVED:
-				OnJoystickRemoved(event.gdevice.which);
-				break;
-
-			case SDL_EVENT_GAMEPAD_REMAPPED:
-				SDL_Log("Gamepad device remapped! %d", event.gdevice.which);
-				break;
-
-			case SDL_EVENT_KEY_DOWN:
-				gUserPrefersGamepad = false;
-				break;
-
-			case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-			case SDL_EVENT_GAMEPAD_BUTTON_UP:
-				gUserPrefersGamepad = true;
-				break;
-		}
+		HandleSDLEvent(&event, &mouseWheelDeltaX, &mouseWheelDeltaY);
 	}
+
+	// Don't touch GL while the OS has us in the background
+	WaitWhileInBackground();
 
 
 	// Refresh the state of each individual keyboard key
@@ -461,6 +1126,12 @@ void DoSDLMaintenance(void)
 
 	// On ALT+ENTER, toggle fullscreen, and ignore ENTER until keyup
 	ParseAltEnter();
+
+	// Touch overlay & touch/gamepad-driven pointer
+	UpdateTouchControls();
+	UpdateGamepadPointer();
+	UpdateVirtualClick();
+	UpdateGamepadButtonStates();
 
 	// Refresh the state of each mouse button
 	UpdateMouseButtonStates(mouseWheelDeltaY);
@@ -477,6 +1148,9 @@ void DoSDLMaintenance(void)
 	{
 		UpdateGamepadSpecificInputNeeds(gamepadNum);
 	}
+
+	// D-pad/arrow keys hop between hotspots on point-and-shoot screens
+	UpdateSnapNavigation();
 }
 
 #pragma mark -
@@ -587,6 +1261,13 @@ Boolean GetNewNeedState(int needID)
 
 	// Fallback to KB/M
 	return gNeedStates[needID] == KEYSTATE_PRESSED;
+}
+
+Boolean GetNewGamepadButtonState(int button)
+{
+	if (button < 0 || button >= SDL_GAMEPAD_BUTTON_COUNT)
+		return false;
+	return gPadButtonStates[button] == KEYSTATE_PRESSED;
 }
 
 Boolean UserWantsOut(void)

@@ -40,6 +40,7 @@ kSpriteCollections[MAX_SPRITE_GROUPS] =
 	[SPRITE_GROUP_PARTICLES]	= {"particle",		PARTICLE_SObjType_COUNT},
 	[SPRITE_GROUP_SPHEREMAPS]	= {"spheremap",		SPHEREMAP_SObjType_COUNT},
 	[SPRITE_GROUP_STAMPEDE]		= {"stampede",		STAMPEDE_SObjType_COUNT},
+	[SPRITE_GROUP_TOUCH]		= {"touch",			TOUCH_SObjType_COUNT},
 };
 
 enum

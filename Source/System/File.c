@@ -11,6 +11,10 @@
 /***************/
 
 #include "game.h"
+
+#if BF_USE_TVOS_STORAGE
+#include "TVOSStorage.h"
+#endif
 #include 	"bones.h"
 #include 	"lzss.h"
 
@@ -436,6 +440,20 @@ long		magicLength = (long) SDL_strlen(magic) + 1;		// including null-terminator
 
 	GAME_ASSERT(magicLength < (long) sizeof(fileMagic));
 
+#if BF_USE_TVOS_STORAGE
+	// tvOS: the only writable folder is a purgeable cache, so user data lives in NSUserDefaults.
+	(void) iErr; (void) refNum; (void) file; (void) count; (void) eof; (void) fileMagic;
+	switch (TVOS_LoadUserData(filename, magic, magicLength, payloadPtr, payloadLength))
+	{
+		case kTVOSStorage_OK:			return noErr;
+		case kTVOSStorage_NotFound:		return fnfErr;
+		case kTVOSStorage_Corrupt:
+			SDL_Log("User data '%s' appears to be corrupt!", filename);
+			return badFileFormat;
+		default:						return ioErr;
+	}
+#endif
+
 	InitPrefsFolder(false);
 
 
@@ -493,6 +511,14 @@ FSSpec				file;
 OSErr				iErr;
 short				refNum;
 long				count;
+
+#if BF_USE_TVOS_STORAGE
+	(void) file; (void) refNum; (void) count; (void) iErr;
+	if (kTVOSStorage_OK != TVOS_SaveUserData(filename, magic, (long) SDL_strlen(magic) + 1, payloadPtr, payloadLength))
+		return ioErr;
+	SDL_Log("Wrote %s to user defaults", filename);
+	return noErr;
+#endif
 
 	InitPrefsFolder(true);
 
@@ -552,6 +578,20 @@ OSErr LoadPrefs(void)
 	{
 		InitDefaultPrefs();
 	}
+
+			/* SANITIZE VALUES FROM DISK */
+
+	if (gGamePrefs.touchOverlayMode >= NUM_TOUCH_OVERLAY_MODES)
+		gGamePrefs.touchOverlayMode = kTouchOverlayMode_Auto;
+	if (gGamePrefs.touchOpacity >= NUM_TOUCH_OPACITY_LEVELS)
+		gGamePrefs.touchOpacity = kTouchOpacity_Medium;
+	if (gGamePrefs.touchScale >= NUM_TOUCH_SCALE_LEVELS)
+		gGamePrefs.touchScale = TouchControls_GetDefaultScale();
+
+#if BF_MOBILE
+	gGamePrefs.fullscreen = true;					// phones, tablets and TVs are always fullscreen
+	gGamePrefs.displayNum = 0;
+#endif
 
 	return err;
 }
@@ -1096,6 +1136,13 @@ OSErr DeleteSavedGame(int fileSlot)
 	char path[64];
 
 	SDL_snprintf(path, sizeof(path), "%s%d", SAVE_FILE_NAME, fileSlot);
+
+#if BF_USE_TVOS_STORAGE
+	(void) spec;
+	SDL_Log("Deleting %s", path);
+	iErr = TVOS_DeleteUserData(path) == kTVOSStorage_Error ? ioErr : noErr;
+	return iErr;
+#endif
 
 	iErr = MakeFSSpecForUserDataFile(path, &spec);
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <SDL3/SDL_opengl.h>
+#include "gl_headers.h"
 
 extern PFNGLACTIVETEXTUREARBPROC			procptr_glActiveTextureARB;
 extern PFNGLCLIENTACTIVETEXTUREARBPROC		procptr_glClientActiveTextureARB;

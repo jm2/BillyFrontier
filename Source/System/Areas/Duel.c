@@ -121,6 +121,7 @@ void PlayDuel(Byte difficulty)
 
 			/* PREP STUFF */
 
+	SetTouchControlsContext(kTouchContext_Duel);
 	ReadKeyboard();
 	CalcFramesPerSecond();
 	CalcFramesPerSecond();
@@ -178,6 +179,7 @@ void PlayDuel(Byte difficulty)
 		
 	}
 
+	SetTouchControlsContext(kTouchContext_Pointer);
 	OGL_FadeOutScene(DrawObjects, KeepTerrainAlive);
 
 		/* CLEANUP LEVEL */

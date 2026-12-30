@@ -51,7 +51,8 @@ void DoAlert(const char* format, ...)
 	va_end(args);
 
 	SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Game Alert: %s", message);
-	SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, GAME_FULL_NAME, message, gSDLWindow);
+	if (!gSmokeTestFrames)									// unattended smoke runs must not block on a dialog
+		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, GAME_FULL_NAME, message, gSDLWindow);
 
 	Exit2D();
 }
@@ -70,7 +71,10 @@ void DoFatalAlert(const char* format, ...)
 	va_end(args);
 
 	SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Game Fatal Alert: %s", message);
-	SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, GAME_FULL_NAME, message, gSDLWindow);
+	if (!gSmokeTestFrames)									// unattended smoke runs must not block on a dialog
+		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, GAME_FULL_NAME, message, gSDLWindow);
+	else
+		gSmokeTestFailed = true;
 
 	Exit2D();
 	CleanQuit();
@@ -103,7 +107,8 @@ static Boolean	beenHere = false;
 
 	MyFlushEvents();
 
-	SavePrefs();							// save prefs before bailing
+	if (!gSmokeTestFrames)					// smoke runs leave the player's prefs alone
+		SavePrefs();						// save prefs before bailing
 
 	ExitToShell();		
 }

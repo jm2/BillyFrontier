@@ -73,6 +73,7 @@ void PlayStampede(void)
 
 			/* PREP STUFF */
 
+	SetTouchControlsContext(kTouchContext_Stampede);
 	ReadKeyboard();
 	CalcFramesPerSecond();
 	CalcFramesPerSecond();
@@ -97,7 +98,7 @@ void PlayStampede(void)
 								
 				/* MISC STUFF */
 		
-		if (GetNewKeyState(SDL_SCANCODE_ESCAPE))						// see if paused
+		if (GetNewNeedState(kNeed_UIPause))								// see if paused
 			DoPaused();
 			
 		CalcFramesPerSecond();		
@@ -124,6 +125,7 @@ void PlayStampede(void)
 
 		/* CLEANUP LEVEL */
 
+	SetTouchControlsContext(kTouchContext_Pointer);
 	OGL_FadeOutScene(DrawObjects, KeepTerrainAlive);
 	MyFlushEvents();
 	CleanupStampede();
