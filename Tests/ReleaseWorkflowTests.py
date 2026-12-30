@@ -39,9 +39,15 @@ class FakeGitHub:
             self.draft = True
         if command == "upload":
             assert self.draft and not self.public
+            files = [Path(a) for a in args[3:] if a != "--clobber"]
             if self.failure == "upload":
+                raise RuntimeError("Injected upload failure")
+            if self.failure == "partial-upload":
+                # The macOS image made it into the draft before the upload broke off.
+                self.add_assets([f for f in files if "-mac" in f.name])
                 raise RuntimeError("Injected partial upload failure")
-            self.uploaded = [Path(a) for a in args[3:] if a != "--clobber"]
+            self.uploaded = files
+            self.add_assets(files)
         if command == "download":
             if self.failure == "download":
                 raise RuntimeError("Injected verification download failure")
@@ -58,6 +64,11 @@ class FakeGitHub:
             self.public = True
             self.draft = False
         return ""
+
+    def add_assets(self, files):
+        # Like `gh release upload --clobber`: same-named assets are replaced, others are kept.
+        names = {asset["name"] for asset in self.assets}
+        self.assets += [{"name": f.name} for f in files if f.name not in names]
 
 
 class ReleaseTests(unittest.TestCase):
@@ -180,13 +191,25 @@ class ReleaseTests(unittest.TestCase):
             uploads[signed] = self.root / f"signing-upload-{signed}"
             release.prepare(artifacts, uploads[signed], "3.1.1", signed, True)
         for previous, current in ((False, True), (True, False)):
-            github = FakeGitHub(failure="upload", existing=True)
+            github = FakeGitHub(failure="partial-upload", existing=True)
             needs = copy.deepcopy(self.needs)
             needs["build-macos"]["outputs"]["signed"] = str(previous).lower()
-            with self.assertRaises(RuntimeError):
+            with self.assertRaisesRegex(RuntimeError, "Injected partial upload failure"):
                 release.publish(uploads[previous], "v3.1.1", needs, github)
+            stale = release.expected_assets("3.1.1", previous, True) - release.expected_assets("3.1.1", current, True)
+            self.assertTrue(stale)
+            self.assertLessEqual(stale, {asset["name"] for asset in github.assets})
+
+            # The retry with the other signing state must refuse the stale macOS image before
+            # changing anything, then succeed once it has been removed from the draft.
             github.failure = None
             needs["build-macos"]["outputs"]["signed"] = str(current).lower()
+            calls_before = len(github.calls)
+            with self.assertRaisesRegex(RuntimeError, "Remove these assets from the draft and retry"):
+                release.publish(uploads[current], "v3.1.1", needs, github)
+            self.assertEqual([call[1] for call in github.calls[calls_before:]], ["view"])
+            self.assertFalse(github.public)
+            github.assets = [asset for asset in github.assets if asset["name"] not in stale]
             release.publish(uploads[current], "v3.1.1", needs, github)
             self.assertEqual(github.body, release.signing_notice(current) + "Existing notes")
             self.assertTrue(github.public)
