@@ -1,7 +1,8 @@
-// Altered by Billy Frontier from SDL 3.4.12's android-project copy: GATT operation failures and
-// stale callbacks no longer stall setup, setup steps check their GATT status, superseded GATT
-// clients are closed, a Triton controller registers only once, and feature and Triton output
-// reports keep their last byte. See THIRD-PARTY-LICENSES.md.
+// Altered by Billy Frontier from SDL 3.4.12's android-project copy: GATT operations that fail to
+// start are retried, setup reconnects when a request never calls back, setup steps check their
+// GATT status, superseded GATT clients are closed and their callbacks ignored, a Triton
+// controller registers only once, and feature and Triton output reports keep their last byte.
+// See THIRD-PARTY-LICENSES.md.
 package org.libsdl.app;
 
 import android.content.Context;
@@ -38,7 +39,8 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
     private int mDeviceId;
     // Replaced from Binder callback threads, so read it fresh everywhere.
     private volatile BluetoothGatt mGatt;
-    private boolean mIsRegistered = false;
+    // Set from Binder callback threads and read by the setup watchdog on the main thread.
+    private volatile boolean mIsRegistered = false;
     private boolean mIsConnected = false;
     private boolean mIsChromebook = false;
     private boolean mIsReconnecting = false;
@@ -52,6 +54,7 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
     private int mReportId = 0;
     private UUID mInputCharacteristic;
     private int mValveModeFailures = 0;
+    private int mSetupStallReconnects = 0;
 
     private static final int D0G_BLE2_PID = 0x1106;
     private static final int TRITON_BLE_PID = 0x1303;
@@ -68,6 +71,13 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
     private static final int GATT_OPERATION_MAX_ATTEMPTS = 3;
     private static final int GATT_OPERATION_RETRY_DELAY_MS = 100;
     private static final int VALVE_MODE_MAX_ATTEMPTS = 3;
+
+    // Android allows one request at a time on a GATT client and refuses any other until the
+    // outstanding one calls back, so a setup request that never calls back would block setup
+    // until the connection changes. If one is still waiting after this long, the client is
+    // replaced and setup starts again, at most this many times for a controller.
+    private static final int SETUP_GATT_OPERATION_TIMEOUT_MS = 5000;
+    private static final int SETUP_STALL_MAX_RECONNECTS = 2;
 
     static final UUID steamControllerService = UUID.fromString("100F6C32-1735-4313-B402-38567131E5F3");
     static final UUID inputCharacteristicD0G = UUID.fromString("100F6C33-1735-4313-B402-38567131E5F3");
@@ -518,6 +528,8 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
 
                     if (!started) {
                         handleGattOperationStartFailure(op);
+                    } else if (!isRegistered()) {
+                        watchSetupGattOperation(op);
                     }
                     // otherwise wait for the GATT callback and when it comes, finish this operation
                 }
@@ -532,6 +544,34 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
             mHandler.postDelayed(gattOperationRunnable, op.getDelayMs());
         }
 
+    }
+
+    // Reconnects if a setup request is still waiting for its callback after the timeout. Once the
+    // controller is registered this does nothing: a reconnect then wouldn't redo setup.
+    private void watchSetupGattOperation(final GattOperation op) {
+        mHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                synchronized (mOperations) {
+                    if (mCurrentOperation != op) {
+                        // It called back, or a reconnect or shutdown dropped it
+                        return;
+                    }
+                }
+                if (mManager == null || isRegistered()) {
+                    return;
+                }
+
+                if (mSetupStallReconnects >= SETUP_STALL_MAX_RECONNECTS) {
+                    Log.e(TAG, "GATT operation " + op.mOp + " for " + op.mUuid + " never called back, and setup has already reconnected " + mSetupStallReconnects + " times; giving up");
+                    return;
+                }
+                ++mSetupStallReconnects;
+                Log.w(TAG, "GATT operation " + op.mOp + " for " + op.mUuid + " hasn't called back after " + SETUP_GATT_OPERATION_TIMEOUT_MS + " ms; reconnecting (" + mSetupStallReconnects + " of " + SETUP_STALL_MAX_RECONNECTS + ")");
+                mIsReconnecting = true;
+                replaceGattClient();
+            }
+        }, SETUP_GATT_OPERATION_TIMEOUT_MS);
     }
 
     private void queueGattOperation(GattOperation op) {
@@ -565,7 +605,8 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
 
                 if (!finalThis.mHasEnabledNotifications) {
                     // The write below and the Valve-mode write queue behind a first write that
-                    // hasn't called back: Android refuses either one until it does.
+                    // hasn't called back: Android refuses either one until it does. If it never
+                    // does, watchSetupGattOperation() reconnects.
                     if (finalThis.mHasSeenInputUpdate) {
                         // Amazon Five devices may have enabled notifications on the input characteristic and not given us a callback. If we've seen
                         // input reports, though, somewhat by definition notifications are enabled.
